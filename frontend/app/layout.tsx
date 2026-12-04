@@ -2,6 +2,7 @@ import "./globals.css";
 import { Inter } from "next/font/google";
 import { SessionProvider } from "@/components/SessionProvider";
 import { NavBar } from "@/components/NavBar";
+import ChatBot from "@/components/ChatBot";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { AnimatePresence } from "framer-motion";
 
@@ -25,6 +26,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <NavBar key="nav-bar" />
             <ThemeToggle key="theme-toggle" />
             {children && <>{children}</>}
+            <ChatBot key="chat-bot" />
           </AnimatePresence>
         </SessionProvider>
       </body>

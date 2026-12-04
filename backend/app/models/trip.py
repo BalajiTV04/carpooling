@@ -41,7 +41,7 @@ class TripIn(BaseModel):
     trip_type: Optional[str] = "live"  # live | monthly | long
     fuel_type: Optional[str] = "petrol"
     fuel_price: Optional[float] = None  # legacy; kept for backward compat
-    fuel_price_per_unit: Optional[float] = Field(default=None, gt=0)  # driver-entered fuel price per unit
+    # NOTE: fuel_price_per_unit REMOVED from driver input — admin sets prices
     other_expenses: Optional[List[Dict[str, Any]]] = None  # Itemized expenses: [{"name": "Tolls", "amount": 300}]
     other_expenses_total: Optional[float] = None  # Total other expenses (e.g. 500)
     advance_policy: Optional[Dict] = None
@@ -68,7 +68,7 @@ class TripUpdateIn(BaseModel):
     depart_at: Optional[datetime] = None
     seats_offered: Optional[int] = Field(default=None, ge=1, le=7)
     fuel_price: Optional[float] = None
-    fuel_price_per_unit: Optional[float] = None
+    # NOTE: fuel_price_per_unit REMOVED from driver input — admin sets prices
     other_expenses: Optional[List[Dict[str, Any]]] = None
     other_expenses_total: Optional[float] = None
 

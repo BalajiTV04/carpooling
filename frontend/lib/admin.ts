@@ -122,7 +122,35 @@ export const adminApi = {
   // ---- Dashboard charts ----
   adminCharts: (days = 7) =>
     req<{ labels: string[]; days: number; series: any; generated_at: string }>(
-      `/admin/charts?days=${days}`),
+      `/admin/charts?days=${days}`
+    ),
+
+  adminChartsExpanded: (days = 7) =>
+    req<{ labels: string[]; days: number; series: any; generated_at: string }>(
+      `/admin/charts/expanded?days=${days}`
+    ),
+
+  // ---- Fuel price management (admin only) ----
+  fuelPrices: () =>
+    req<{
+      petrol: number;
+      diesel: number;
+      cng: number;
+      ev: number;
+      hybrid: number;
+      updated_at: string;
+    }>("/admin/fuel-prices"),
+  updateFuelPrices: (prices: {
+    petrol?: number;
+    diesel?: number;
+    cng?: number;
+    ev?: number;
+    hybrid?: number;
+  }) =>
+    req("/admin/fuel-prices", {
+      method: "POST",
+      body: JSON.stringify(prices),
+    }),
 };
 
 export function severityCls(sev: string) {

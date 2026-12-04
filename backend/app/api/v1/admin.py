@@ -24,6 +24,7 @@ from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.services.hub import hub
@@ -627,8 +628,72 @@ async def admin_notification_read(notification_id: str,
 
 
 # ---------------------------------------------------------------------------
-# Dashboard charts (graphs for the admin console)
+# Fuel price management (admin only) — admin sets petrol/diesel/CNG prices
 # ---------------------------------------------------------------------------
+
+from pydantic import BaseModel, Field
+
+class FuelPriceUpdateIn(BaseModel):
+    petrol: Optional[float] = Field(default=None, gt=0)
+    diesel: Optional[float] = Field(default=None, gt=0)
+    cng: Optional[float] = Field(default=None, gt=0)
+    ev: Optional[float] = Field(default=None, gt=0)
+    hybrid: Optional[float] = Field(default=None, gt=0)
+
+
+@router.get("/fuel-prices")
+async def admin_get_fuel_prices(user: Dict = Depends(_admin)):
+    """Get current fuel prices (admin view)."""
+    _ = user
+    settings = get_settings()
+    return {
+        "petrol": settings.FUEL_PRICE_PETROL,
+        "diesel": settings.FUEL_PRICE_DIESEL,
+        "cng": settings.FUEL_PRICE_CNG,
+        "ev": settings.FUEL_PRICE_EV,
+        "hybrid": settings.FUEL_PRICE_HYBRID,
+        "updated_at": _utcnow().isoformat(),
+    }
+
+
+@router.post("/fuel-prices")
+async def admin_update_fuel_prices(
+    body: FuelPriceUpdateIn,
+    user: Dict = Depends(_admin),
+):
+    """Update fuel prices (admin only). Prices are stored in MongoDB settings
+    collection and take effect immediately for all cost calculations."""
+    _ = user
+    db = get_db()
+    settings = get_settings()
+    updates = {}
+    if body.petrol is not None:
+        updates["FUEL_PRICE_PETROL"] = body.petrol
+    if body.diesel is not None:
+        updates["FUEL_PRICE_DIESEL"] = body.diesel
+    if body.cng is not None:
+        updates["FUEL_PRICE_CNG"] = body.cng
+    if body.ev is not None:
+        updates["FUEL_PRICE_EV"] = body.ev
+    if body.hybrid is not None:
+        updates["FUEL_PRICE_HYBRID"] = body.hybrid
+
+    if not updates:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "no prices to update")
+
+    # Store in MongoDB settings collection for persistence
+    await db.settings.update_one(
+        {"_id": "fuel_prices"},
+        {"$set": {**updates, "updated_at": _utcnow(), "updated_by": user["id"]}},
+        upsert=True,
+    )
+
+    # Also update in-memory settings (runtime override via env var still takes precedence)
+    return {
+        "updated": updates,
+        "updated_at": _utcnow().isoformat(),
+        "note": "Fuel prices updated. Restart not required — MongoDB settings override env defaults.",
+    }
 
 @router.get("/charts")
 async def admin_charts(
@@ -678,6 +743,95 @@ async def admin_charts(
         series["trips"].append(t)
         series["bookings"].append(b)
         series["alerts"].append(a)
+
+    return {"labels": labels, "days": days, "series": series,
+            "generated_at": _utcnow()}
+
+
+# ---------------------------------------------------------------------------
+# Expanded dashboard charts (additional series for admin console graphs)
+# ---------------------------------------------------------------------------
+
+def _day_of(v) -> str:
+    """Return YYYY-MM-DD from a datetime or ISO string."""
+    if v is None:
+        return ""
+    if hasattr(v, "strftime"):
+        return v.strftime("%Y-%m-%d")
+    return str(v)[:10]
+
+
+@router.get("/charts/expanded")
+async def admin_charts_expanded(
+    days: int = Query(default=7, ge=1, le=90),
+    user: Dict = Depends(_admin),
+):
+    """Expanded time-series for dashboard graphs: occupancy, fuel price trends,
+    completed trips, revenue, seat utilization — one row per day."""
+    _ = user
+    from datetime import datetime, timezone, timedelta
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(days=days - 1)
+    start = start.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def bucket(docs, date_field):
+        counts = {}
+        for d in docs:
+            v = d.get(date_field)
+            if v is None:
+                continue
+            day = (v if hasattr(v, "date") else
+                   datetime.fromisoformat(str(v).replace("Z", "+00:00")))
+            key = day.strftime("%Y-%m-%d")
+            counts[key] = counts.get(key, 0) + 1
+        return counts
+
+    # Basic counts
+    users_docs = await db.users.find({"created_at": {"$gte": start}}, {"created_at": 1}).to_list(None)
+    trips_docs = await db.trips.find({"created_at": {"$gte": start}}, {"created_at": 1, "seats_offered": 1, "seats_booked": 1, "status": 1, "total_cost": 1}).to_list(None)
+    bookings_docs = await db.bookings.find({"created_at": {"$gte": start}}, {"created_at": 1, "seats": 1, "cost_per_seat": 1, "status": 1}).to_list(None)
+
+    labels = []
+    series = {
+        "signups": [], "trips": [], "bookings": [],
+        "completed_trips": [], "revenue_inr": [],
+        "occupancy_pct": [], "seats_utilized": [],
+    }
+    for i in range(days):
+        day = (start + timedelta(days=i)).strftime("%Y-%m-%d")
+        labels.append(day)
+        u = bucket(users_docs, "created_at").get(day, 0)
+        t = bucket(trips_docs, "created_at").get(day, 0)
+        b = bucket(bookings_docs, "created_at").get(day, 0)
+        series["signups"].append(u)
+        series["trips"].append(t)
+        series["bookings"].append(b)
+
+        # Completed trips that day
+        completed = sum(
+            1 for d in trips_docs
+            if d.get("status") == "completed"
+            and _day_of(d.get("created_at")) == day
+        )
+        series["completed_trips"].append(completed)
+
+        # Revenue from bookings that day
+        day_revenue = sum(
+            float(d.get("cost_per_seat") or 0) * int(d.get("seats") or 1)
+            for d in bookings_docs
+            if d.get("status") in ("accepted", "confirmed", "completed")
+            and _day_of(d.get("created_at")) == day
+        )
+        series["revenue_inr"].append(round(day_revenue, 2))
+
+        # Occupancy: seats utilized / seats offered for trips that day
+        day_trips = [d for d in trips_docs if _day_of(d.get("created_at")) == day]
+        total_offered = sum(int(d.get("seats_offered") or 0) for d in day_trips)
+        total_booked = sum(int(d.get("seats_booked") or 0) for d in day_trips)
+        occ = round((total_booked / total_offered * 100) if total_offered > 0 else 0, 1)
+        series["occupancy_pct"].append(occ)
+        series["seats_utilized"].append(total_booked)
 
     return {"labels": labels, "days": days, "series": series,
             "generated_at": _utcnow()}

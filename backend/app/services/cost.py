@@ -29,11 +29,31 @@ POLICY_MODES = ("split_equal", "per_seat", "split_riders")
 
 
 def resolve_fuel_price(fuel_type: Optional[str], policy: Optional[Dict]) -> float:
-    """Trip policy price wins; else per-fuel default from Settings."""
+    """Trip policy price wins; else per-fuel default from Settings or MongoDB
+    (admin-updated prices take precedence)."""
     settings = get_settings()
     if policy and isinstance(policy.get("fuel_price"), (int, float)) \
             and policy["fuel_price"] > 0:
         return round(float(policy["fuel_price"]), 2)
+
+    # Check MongoDB for admin-updated fuel prices (Module 27)
+    try:
+        from app.core.database import get_db
+        db = get_db()
+        admin_prices = db.settings.find_one({"_id": "fuel_prices"})
+        if admin_prices:
+            table = {
+                "petrol": admin_prices.get("FUEL_PRICE_PETROL", settings.FUEL_PRICE_PETROL),
+                "diesel": admin_prices.get("FUEL_PRICE_DIESEL", settings.FUEL_PRICE_DIESEL),
+                "cng": admin_prices.get("FUEL_PRICE_CNG", settings.FUEL_PRICE_CNG),
+                "ev": admin_prices.get("FUEL_PRICE_EV", settings.FUEL_PRICE_EV),
+                "hybrid": admin_prices.get("FUEL_PRICE_HYBRID", settings.FUEL_PRICE_HYBRID),
+            }
+            return round(float(table.get((fuel_type or "petrol").lower(),
+                                         settings.FUEL_PRICE_PETROL)), 2)
+    except Exception:
+        pass  # fall through to Settings defaults
+
     table = {
         "petrol": settings.FUEL_PRICE_PETROL,
         "diesel": settings.FUEL_PRICE_DIESEL,

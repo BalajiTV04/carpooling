@@ -81,6 +81,17 @@ class Settings(BaseSettings):
     RECURRING_HORIZON_DAYS: int = 21  # how many days of instances we materialise
     RECURRING_MAX_DAYS: int = 90      # hard ceiling for a recurring series
 
+    # AI Chatbot configuration (Module 27)
+    AI_PROVIDER: str = "openai"
+    AI_CHATBOT_NAME: str = "Voltride Assistant"
+    OPENAI_API_KEY: Optional[str] = None
+    AI_MODEL: str = "gpt-4o-mini"
+    AI_MAX_TOKENS: int = 500
+    AI_TEMPERATURE: float = 0.7
+
+    # Mercury API key
+    MERCURY_API_KEY: Optional[str] = None
+
     @property
     def cors_origin_list(self) -> List[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]

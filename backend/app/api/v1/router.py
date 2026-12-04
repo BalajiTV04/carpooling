@@ -9,6 +9,7 @@ from app.api.v1 import (
     admin,
     auth,
     bookings,
+    chat,
     cost,
     db_admin,
     detour,
@@ -56,3 +57,4 @@ router.include_router(safety.router)
 router.include_router(live.router)
 router.include_router(admin.router)
 router.include_router(recurring.router)
+router.include_router(chat.router)

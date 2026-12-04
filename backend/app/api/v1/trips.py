@@ -188,7 +188,8 @@ async def create_trip(body: TripIn, user: Dict = Depends(_driver)):
     other_expenses_total = float(body.other_expenses_total) if (body.other_expenses_total is not None and body.other_expenses_total >= 0) else sum(float(x.get("amount", 0)) for x in other_expenses)
 
     mileage = float(veh.get("mileage_kmpl") or 15.0)
-    fuel_price = float(body.fuel_price_per_unit) if (body.fuel_price_per_unit and body.fuel_price_per_unit > 0) else resolve_fuel_price(body.fuel_type or veh.get("fuel_type", "petrol"), None)
+    # Fuel price is admin-controlled (Module 27) — drivers cannot set it.
+    fuel_price = resolve_fuel_price(body.fuel_type or veh.get("fuel_type", "petrol"), None)
     litres = (distance / mileage) if mileage > 0 else 0.0
     fuel_cost = round(litres * fuel_price, 2)
     total_cost = round(fuel_cost + other_expenses_total, 2)
@@ -580,21 +581,9 @@ async def update_trip(trip_id: str, body: TripUpdateIn, user: Dict = Depends(_dr
                                 "seats_offered exceeds vehicle capacity " + str(cap))
         patch["seats_offered"] = body.seats_offered
 
-    if body.fuel_price_per_unit is not None:
-        # Fuel price locked once any booking is accepted (config).
-        if get_settings().LOCK_FUEL_PRICE_AFTER_ACCEPT:
-            existing = await db.bookings.find_one({
-                "trip_id": doc["_id"],
-                "status": {"$in": list(CONFIRMED_STATUSES)},
-            })
-            if existing is not None:
-                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                                    "fuel price is locked after a booking is accepted")
-        if body.fuel_price_per_unit <= 0:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                                "fuel price must be greater than 0")
-        patch["fuel_price_per_unit"] = body.fuel_price_per_unit
-        patch["fuel_price"] = body.fuel_price_per_unit
+    # NOTE: fuel_price_per_unit is admin-controlled (Module 27) — drivers cannot change it.
+    # Fuel price updates go through POST /admin/fuel-prices only.
+
     if ("source" in patch) or ("destination" in patch):
         src = patch.get("source", doc["source"])
         dst = patch.get("destination", doc["destination"])
@@ -610,8 +599,8 @@ async def update_trip(trip_id: str, body: TripUpdateIn, user: Dict = Depends(_dr
     updated = await db.trips.find_one_and_update(
         {"_id": doc["_id"]}, {"$set": patch}, return_document=True)
     # Recompute fares when route, fuel price, or seats changed.
-    recompute_keys = {"route_km", "fuel_price_per_unit", "fuel_price",
-                      "seats_offered", "distance_km", "route_geometry"}
+    recompute_keys = {"route_km", "fuel_price", "seats_offered",
+                      "distance_km", "route_geometry"}
     if any(k in patch for k in recompute_keys):
         await recompute_trip_fares(db, doc["_id"], reason="trip_updated")
     return _out(updated)
