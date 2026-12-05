@@ -38,6 +38,7 @@ import { tripApi, type Trip } from "@/lib/trips";
 import { vehicleApi, type Vehicle } from "@/lib/vehicles";
 import { bookingApi, type Booking } from "@/lib/bookings";
 import { trackingApi } from "@/lib/tracking";
+import { fuelApi, type FuelPrice } from "@/lib/fuel";
 import { geoApi, type PlaceHit } from "@/lib/geo";
 import { PlacePicker } from "@/components/PlacePicker";
 import { Button } from "@/components/ui/Button";
@@ -236,8 +237,8 @@ function DriverConsoleInner() {
       setCars(currentCars);
       if (currentCars.length > 0) {
         setVehicleId(currentCars[0].id);
-        // Default available seats to vehicle capacity minus 1 (driver seat reserved)
-        const defaultSeats = Math.max(1, (currentCars[0].seats_total || 4) - 1);
+        // seats_total already stores available passenger seats (driver seat excluded)
+        const defaultSeats = Math.max(1, currentCars[0].seats_total || 4);
         setAvailableSeats(defaultSeats);
         if (currentCars[0].mileage_kmpl) {
           setMileage(currentCars[0].mileage_kmpl);
@@ -387,14 +388,26 @@ function DriverConsoleInner() {
       .finally(() => setRouteBusy(false));
   }, [src, dst]);
 
-  // Fuel price defaults when fuel type changes
+  // Admin-managed fuel prices (drivers cannot edit petrol/diesel prices)
+  const [adminFuelPrices, setAdminFuelPrices] = React.useState<FuelPrice | null>(null);
+
   React.useEffect(() => {
-    if (fuelType === "petrol") {
-      setFuelPrice(102.8);
+    void fuelApi.price().then((p) => {
+      setAdminFuelPrices(p);
+      setFuelPrice(fuelType === "petrol" ? p.petrol : p.diesel);
+    }).catch(() => {});
+  }, []);
+
+  // Fuel price syncs from admin-managed rates when fuel type changes
+  React.useEffect(() => {
+    if (adminFuelPrices) {
+      setFuelPrice(fuelType === "petrol" ? adminFuelPrices.petrol : adminFuelPrices.diesel);
+    } else if (fuelType === "petrol") {
+      setFuelPrice(104.5);
     } else {
-      setFuelPrice(88.9);
+      setFuelPrice(90.5);
     }
-  }, [fuelType]);
+  }, [fuelType, adminFuelPrices]);
 
   // Calculations for Single Trip & Full Month Plan
   // Formula: Litres = Distance / Mileage; Total = Litres * Fuel Price; Per Seat = Total / Seats
@@ -848,7 +861,7 @@ function DriverConsoleInner() {
                           Seats Available
                           {selectedVehicle && (
                             <span className="text-[10px] font-normal ml-2">
-                              (max {selectedVehicle.seats_total - 1} — 1 driver seat reserved)
+                              (max {selectedVehicle.seats_total} passenger seats · {selectedVehicle.seat_capacity || selectedVehicle.seats_total + 1} total incl. driver)
                             </span>
                           )}
                         </label>
@@ -857,8 +870,8 @@ function DriverConsoleInner() {
                           onChange={(e) => setAvailableSeats(Number(e.target.value))}
                           className="w-full rounded-xl border border-line bg-bg px-3 py-2 text-sm text-ink outline-none focus:border-brand-teal"
                         >
-                          {[1, 2, 3, 4, 5, 6].map((n) => {
-                            const maxSeats = selectedVehicle ? Math.max(1, selectedVehicle.seats_total - 1) : 6;
+                          {[1, 2, 3, 4, 5, 6, 7].map((n) => {
+                            const maxSeats = selectedVehicle ? Math.max(1, selectedVehicle.seats_total) : 6;
                             if (n > maxSeats) return null;
                             return (
                               <option key={n} value={n}>
@@ -881,9 +894,9 @@ function DriverConsoleInner() {
                           setVehicleId(e.target.value);
                           const sel = cars.find((c) => c.id === e.target.value);
                           if (sel?.mileage_kmpl) setMileage(sel.mileage_kmpl);
-                          // Reset available seats to vehicle capacity minus 1 (driver seat reserved)
+                          // seats_total is already passenger seats available (driver excluded)
                           if (sel?.seats_total) {
-                            setAvailableSeats(Math.max(1, sel.seats_total - 1));
+                            setAvailableSeats(Math.max(1, sel.seats_total));
                           }
                         }}
                         className="w-full rounded-xl border border-line bg-bg px-3 py-2 text-sm text-ink outline-none focus:border-brand-teal"
@@ -946,15 +959,12 @@ function DriverConsoleInner() {
                           <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted mb-1">
                             Fuel Price (₹/L)
                           </label>
-                          <input
-                            type="number"
-                            step="0.1"
-                            min="50"
-                            max="200"
-                            value={fuelPrice}
-                            onChange={(e) => setFuelPrice(Number(e.target.value))}
-                            className="w-full rounded-xl border border-line bg-bg px-3 py-1.5 text-sm text-ink outline-none focus:border-brand-teal"
-                          />
+                          <div className="w-full rounded-xl border border-line bg-card/70 px-3 py-1.5 text-sm font-semibold text-ink flex items-center justify-between">
+                            <span>₹{fuelPrice.toFixed(2)} / L</span>
+                            <span className="text-[10px] font-medium text-brand-teal bg-brand-teal/10 px-1.5 py-0.5 rounded">
+                              Admin Rate
+                            </span>
+                          </div>
                         </div>
                       </div>
 
@@ -1474,99 +1484,201 @@ function DriverConsoleInner() {
                     <Users className="mx-auto h-10 w-10 text-muted/40 mb-3" />
                     <h3 className="font-display font-bold text-ink">No requests yet</h3>
                     <p className="text-xs text-muted mt-1 max-w-sm mx-auto">
-                      When passengers find your trip and request seats, their booking requests will appear here for your approval.
+                      When passengers find your trip and request seats, their booking requests will appear here ranked by nearest detour.
                     </p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {incomingRequests.map((req) => (
-                      <div
-                        key={req.id}
-                        className="rounded-2xl border border-line bg-surface p-5 shadow-sm space-y-4 flex flex-col justify-between"
-                      >
-                        <div className="space-y-3">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs text-muted">Booking #{req.id.slice(-6)}</span>
-                            <Badge
-                              variant={
-                                req.status === "accepted" || req.status === "confirmed"
-                                  ? "success"
-                                  : req.status === "requested"
-                                  ? "brand"
-                                  : "muted"
-                              }
-                            >
-                              {req.status}
-                            </Badge>
-                          </div>
+                  <div className="space-y-6">
+                    {(() => {
+                      // Group requests by trip_id and rank each trip's pending requests by nearest detour
+                      const groups = new Map<string, Booking[]>();
+                      for (const r of incomingRequests) {
+                        const list = groups.get(r.trip_id) || [];
+                        list.push(r);
+                        groups.set(r.trip_id, list);
+                      }
+                      return Array.from(groups.entries()).map(([tid, list]) => {
+                        const sorted = [...list].sort((a, b) => {
+                          // Requested first, then accepted/confirmed, then rejected/cancelled
+                          const statusRank = (s: string) =>
+                            s === "requested" ? 0 : s === "accepted" || s === "confirmed" ? 1 : 2;
+                          const sr = statusRank(a.status) - statusRank(b.status);
+                          if (sr !== 0) return sr;
+                          const da = a.detour_km ?? Number.POSITIVE_INFINITY;
+                          const db = b.detour_km ?? Number.POSITIVE_INFINITY;
+                          if (da !== db) return da - db;
+                          const sa = a.ai_score ?? a.match_score ?? 0;
+                          const sb = b.ai_score ?? b.match_score ?? 0;
+                          return sb - sa;
+                        });
+                        const sample = sorted[0];
+                        const seatsLeft = sample?.trip?.seats_left ?? 0;
+                        const seatsOffered = sample?.trip?.seats_offered ?? 0;
+                        let pendingRank = 0;
 
-                          <div className="flex items-start gap-3">
-                            <div className="h-9 w-9 rounded-xl bg-brand-teal/15 text-brand-teal flex items-center justify-center shrink-0">
-                              <Users className="h-4 w-4" />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="font-bold text-sm text-ink truncate">
-                                {req.passenger_name || "Passenger"}
-                              </p>
-                              <p className="text-xs text-muted">
-                                Requested {req.seats} seat{req.seats > 1 ? "s" : ""}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="rounded-xl bg-card p-3 space-y-1.5 text-xs">
-                            <div className="flex items-center justify-between">
-                              <span className="text-muted">Trip:</span>
-                              <span className="font-semibold text-ink truncate max-w-[200px]">
-                                {req.trip?.source_name ?? "—"} → {req.trip?.destination_name ?? "—"}
+                        return (
+                          <div key={tid} className="space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-card/60 px-4 py-2.5">
+                              <div>
+                                <p className="text-xs font-bold text-ink">
+                                  {sample?.trip?.source_name ?? "Origin"} → {sample?.trip?.destination_name ?? "Destination"}
+                                </p>
+                                <p className="text-[11px] text-muted">
+                                  {sorted.filter((x) => x.status === "requested").length} pending request(s) · {seatsLeft} of {seatsOffered} seats available · Ranked by nearest detour
+                                </p>
+                              </div>
+                              <span className="rounded-full bg-brand-teal/15 px-2.5 py-0.5 text-[11px] font-semibold text-brand-teal">
+                                Best Detour Ranking
                               </span>
                             </div>
-                            {req.pickup?.name && (
-                              <div className="flex items-center justify-between">
-                                <span className="text-muted">Pickup:</span>
-                                <span className="text-ink truncate max-w-[200px]">{req.pickup.name}</span>
-                              </div>
-                            )}
-                            {req.cost_share && (
-                              <div className="flex items-center justify-between">
-                                <span className="text-muted">Estimated Share:</span>
-                                <span className="font-bold text-brand-teal">₹{req.cost_share}</span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
 
-                        <div className="pt-3 border-t border-line flex items-center justify-between gap-2">
-                          {req.status === "requested" ? (
-                            <>
-                              <Button
-                                variant="primary"
-                                size="sm"
-                                disabled={requestBusyId === req.id}
-                                onClick={() => handleApproveRequest(req.id)}
-                                className="flex-1 flex items-center justify-center gap-1"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                                {requestBusyId === req.id ? "Approving…" : "Approve / Accept"}
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={requestBusyId === req.id}
-                                onClick={() => handleRejectRequest(req.id)}
-                                className="text-danger hover:bg-danger/10"
-                              >
-                                <X className="h-3.5 w-3.5" /> Reject
-                              </Button>
-                            </>
-                          ) : (
-                            <span className="text-xs text-muted">
-                              Status: <strong className="text-ink">{req.status}</strong> (Vehicle tracking active for passenger)
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              {sorted.map((req) => {
+                                const isPending = req.status === "requested";
+                                if (isPending) pendingRank += 1;
+                                const rank = isPending ? pendingRank : null;
+                                const fitsInSeats = rank !== null && rank <= Math.max(1, seatsLeft);
+
+                                return (
+                                  <div
+                                    key={req.id}
+                                    className={`rounded-2xl border bg-surface p-5 shadow-sm space-y-4 flex flex-col justify-between ${
+                                      rank === 1
+                                        ? "border-emerald-500/50 ring-1 ring-emerald-500/20"
+                                        : isPending && !fitsInSeats
+                                        ? "border-amber-500/40"
+                                        : "border-line"
+                                    }`}
+                                  >
+                                    <div className="space-y-3">
+                                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                                        <div className="flex items-center gap-2">
+                                          <span className="text-xs text-muted">Booking #{req.id.slice(-6)}</span>
+                                          {rank !== null && (
+                                            <span
+                                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                                rank === 1
+                                                  ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                                                  : fitsInSeats
+                                                  ? "bg-brand-teal/15 text-brand-teal border border-brand-teal/30"
+                                                  : "bg-amber-500/15 text-amber-400 border border-amber-500/30"
+                                              }`}
+                                            >
+                                              {rank === 1
+                                                ? "★ Rank #1 · Nearest Detour"
+                                                : fitsInSeats
+                                                ? `Rank #${rank} · Recommended`
+                                                : `Rank #${rank} · Over Seat Limit`}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <Badge
+                                          variant={
+                                            req.status === "accepted" || req.status === "confirmed"
+                                              ? "success"
+                                              : req.status === "requested"
+                                              ? "brand"
+                                              : "muted"
+                                          }
+                                        >
+                                          {req.status}
+                                        </Badge>
+                                      </div>
+
+                                      <div className="flex items-start gap-3">
+                                        <div className="h-9 w-9 rounded-xl bg-brand-teal/15 text-brand-teal flex items-center justify-center shrink-0">
+                                          <Users className="h-4 w-4" />
+                                        </div>
+                                        <div className="min-w-0">
+                                          <p className="font-bold text-sm text-ink truncate">
+                                            {req.passenger_name || "Passenger"}
+                                          </p>
+                                          <p className="text-xs text-muted">
+                                            Requested {req.seats} seat{req.seats > 1 ? "s" : ""}
+                                          </p>
+                                        </div>
+                                      </div>
+
+                                      <div className="rounded-xl bg-card p-3 space-y-1.5 text-xs">
+                                        <div className="flex items-center justify-between">
+                                          <span className="text-muted">Detour Distance:</span>
+                                          <span className="font-bold text-emerald-400">
+                                            {req.detour_km != null ? `${req.detour_km.toFixed(2)} km` : "0.00 km"}
+                                          </span>
+                                        </div>
+                                        <div className="flex items-center justify-between">
+                                          <span className="text-muted">Route Overlap / Match:</span>
+                                          <span className="font-semibold text-ink">
+                                            {req.overlap_pct != null ? `${req.overlap_pct.toFixed(0)}%` : "—"}
+                                            {(req.ai_score ?? req.match_score) != null
+                                              ? ` · Score ${Math.round((req.ai_score ?? req.match_score ?? 0) * 100)}%`
+                                              : ""}
+                                          </span>
+                                        </div>
+                                        {req.pickup_distance_m != null && (
+                                          <div className="flex items-center justify-between">
+                                            <span className="text-muted">Pickup Walk:</span>
+                                            <span className="text-ink">{Math.round(req.pickup_distance_m)} m</span>
+                                          </div>
+                                        )}
+                                        {req.pickup?.name && (
+                                          <div className="flex items-center justify-between">
+                                            <span className="text-muted">Pickup:</span>
+                                            <span className="text-ink truncate max-w-[200px]">{req.pickup.name}</span>
+                                          </div>
+                                        )}
+                                        {(req.cost_share ?? req.estimated_contribution) != null && (
+                                          <div className="flex items-center justify-between">
+                                            <span className="text-muted">Estimated Share:</span>
+                                            <span className="font-bold text-brand-teal">
+                                              ₹{req.cost_share ?? req.estimated_contribution}
+                                            </span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <div className="pt-3 border-t border-line flex items-center justify-between gap-2">
+                                      {req.status === "requested" ? (
+                                        <>
+                                          <Button
+                                            variant="primary"
+                                            size="sm"
+                                            disabled={requestBusyId === req.id || seatsLeft < req.seats}
+                                            onClick={() => handleApproveRequest(req.id)}
+                                            className="flex-1 flex items-center justify-center gap-1"
+                                          >
+                                            <Check className="h-3.5 w-3.5" />
+                                            {requestBusyId === req.id
+                                              ? "Approving…"
+                                              : seatsLeft < req.seats
+                                              ? "Seats Full"
+                                              : "Approve / Accept"}
+                                          </Button>
+                                          <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            disabled={requestBusyId === req.id}
+                                            onClick={() => handleRejectRequest(req.id)}
+                                            className="text-danger hover:bg-danger/10"
+                                          >
+                                            <X className="h-3.5 w-3.5" /> Reject
+                                          </Button>
+                                        </>
+                                      ) : (
+                                        <span className="text-xs text-muted">
+                                          Status: <strong className="text-ink">{req.status}</strong> (Vehicle tracking active for passenger)
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      });
+                    })()}
                   </div>
                 )}
               </div>

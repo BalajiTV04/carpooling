@@ -16,6 +16,8 @@ export type Booking = {
     duration_min?: number | null;
   } | null;
   overlap_pct: number | null;
+  match_score?: number | null;
+  ai_score?: number | null;
   closed_at?: string | null; closure_note?: string | null;
   estimated_contribution?: number | null;
   cost_share: number | null;

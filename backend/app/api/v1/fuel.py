@@ -13,6 +13,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.config import get_settings
+from app.core.database import get_db
 from app.core.deps import get_optional_user
 from app.services.cost import resolve_fuel_price, total_fuel_cost
 from app.services.geo_math import haversine_km
@@ -29,14 +30,20 @@ def _utcnow_iso() -> str:
 
 @router.get("/price")
 async def fuel_price():
-    """Current reference fuel prices (₹/litre)."""
+    """Current reference fuel prices (₹/litre), reading admin overrides from DB."""
     settings = get_settings()
+    stored = {}
+    try:
+        db = get_db()
+        stored = await db.settings.find_one({"_id": "fuel_prices"}) or {}
+    except Exception:
+        stored = {}
     return {
-        "petrol": settings.FUEL_PRICE_PETROL,
-        "diesel": settings.FUEL_PRICE_DIESEL,
-        "cng": settings.FUEL_PRICE_CNG,
-        "ev": settings.FUEL_PRICE_EV,
-        "hybrid": settings.FUEL_PRICE_HYBRID,
+        "petrol": float(stored.get("FUEL_PRICE_PETROL", settings.FUEL_PRICE_PETROL)),
+        "diesel": float(stored.get("FUEL_PRICE_DIESEL", settings.FUEL_PRICE_DIESEL)),
+        "cng": float(stored.get("FUEL_PRICE_CNG", settings.FUEL_PRICE_CNG)),
+        "ev": float(stored.get("FUEL_PRICE_EV", settings.FUEL_PRICE_EV)),
+        "hybrid": float(stored.get("FUEL_PRICE_HYBRID", settings.FUEL_PRICE_HYBRID)),
         "updated_at": _utcnow_iso(),
     }
 

@@ -240,14 +240,22 @@ async def create_booking(body: BookingIn, user: Dict = Depends(get_current_user)
     enrich_match(match)
 
     # --- atomic seat reservation (no oversell under concurrency) -----------
-    reserved = await db.trips.update_one(
-        {"_id": trip["_id"], "status": {"$in": ["published", "ongoing"]},
-         "$expr": {"$lte": [{"$add": ["$seats_booked", body.seats]},
-                            "$seats_offered"]}},
-        {"$inc": {"seats_booked": body.seats}})
-    if reserved.modified_count == 0:
-        raise HTTPException(status.HTTP_409_CONFLICT,
-                            "not enough seats left for this request")
+    allow_waitlist = bool(trip.get("allow_waitlist_requests"))
+    if allow_waitlist:
+        if body.seats > int(trip.get("seats_offered", 1)):
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "not enough seats offered on this trip")
+        seats_reserved_at_request = False
+    else:
+        reserved = await db.trips.update_one(
+            {"_id": trip["_id"], "status": {"$in": ["published", "ongoing"]},
+             "$expr": {"$lte": [{"$add": ["$seats_booked", body.seats]},
+                                "$seats_offered"]}},
+            {"$inc": {"seats_booked": body.seats}})
+        if reserved.modified_count == 0:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "not enough seats left for this request")
+        seats_reserved_at_request = True
 
     now = _utcnow()
     p_dist = match.get("passenger_distance_km")
@@ -282,7 +290,7 @@ async def create_booking(body: BookingIn, user: Dict = Depends(get_current_user)
         trip, pickup_along_km, drop_along_km, requested_seats=body.seats, db=db,
     )
     est_contrib = preview.get("estimated_contribution")
-    if preview.get("can_book") is False and preview.get("available") is not False:
+    if not allow_waitlist and preview.get("can_book") is False and preview.get("available") is not False:
         # Release the reserved seats before rejecting.
         await db.trips.update_one(
             {"_id": trip["_id"], "status": {"$in": ["published", "ongoing"]}},
@@ -295,6 +303,7 @@ async def create_booking(body: BookingIn, user: Dict = Depends(get_current_user)
         "passenger_id": ObjectId(user["id"]),
         "driver_id": trip["driver_id"],
         "seats": body.seats,
+        "seats_reserved_at_request": seats_reserved_at_request,
         "pickup": {"name": pickup_name, "point": pickup_point},
         "dropoff": {"name": None, "point": dropoff_point},
         "pickup_distance_m": pickup_distance_m,
@@ -349,15 +358,23 @@ async def get_booking(booking_id: str, user: Dict = Depends(get_current_user)):
 
 @router.post("/{booking_id}/accept", response_model=BookingOut)
 async def accept_booking(booking_id: str, user: Dict = Depends(get_current_user)):
-    """Driver accepts a requested booking. Seats were reserved at request time,
-    so accepting never changes the counter."""
+    """Driver accepts a requested booking. Reserves seats if the trip uses
+    waitlist-style requests; otherwise seats were reserved at request time."""
     db = get_db()
     doc = await _get_booking(db, booking_id)
     trip = await _owning_trip(db, doc, user)
-    _ = trip
     if doc["status"] != "requested":
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             "only requested bookings can be accepted")
+    if doc.get("seats_reserved_at_request") is False:
+        reserved = await db.trips.update_one(
+            {"_id": trip["_id"], "status": {"$in": ["published", "ongoing"]},
+             "$expr": {"$lte": [{"$add": ["$seats_booked", int(doc["seats"])]},
+                                "$seats_offered"]}},
+            {"$inc": {"seats_booked": int(doc["seats"])}})
+        if reserved.modified_count == 0:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "not enough seats left on this trip")
     updated = await db.bookings.find_one_and_update(
         {"_id": doc["_id"], "status": "requested"},
         {"$set": {"status": "accepted", "updated_at": _utcnow()}},
@@ -389,7 +406,8 @@ async def reject_booking(booking_id: str, user: Dict = Depends(get_current_user)
         {"_id": doc["_id"], "status": "requested"},
         {"$set": {"status": "rejected", "updated_at": _utcnow()}},
         return_document=True)
-    await _release_seats(db, doc)
+    if doc.get("seats_reserved_at_request", True):
+        await _release_seats(db, doc)
     await _recalculate(db, doc["trip_id"])
     await recompute_trip_fares(db, doc["trip_id"], reason="booking_rejected")
     await _notify(db, "booking_rejected", updated, actor_id=user["id"])
@@ -434,7 +452,8 @@ async def cancel_booking(booking_id: str, user: Dict = Depends(get_current_user)
         {"_id": doc["_id"], "status": {"$in": list(ACTIVE_STATUSES)}},
         {"$set": {"status": "cancelled", "updated_at": _utcnow()}},
         return_document=True)
-    if trip is not None and trip.get("status") in ("published", "ongoing"):
+    was_reserved = doc.get("seats_reserved_at_request", True) or doc["status"] in ("accepted", "confirmed")
+    if was_reserved and trip is not None and trip.get("status") in ("published", "ongoing"):
         await _release_seats(db, doc)
     await _recalculate(db, doc["trip_id"])
     await recompute_trip_fares(db, doc["trip_id"], reason="booking_cancelled")

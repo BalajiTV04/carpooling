@@ -4,6 +4,7 @@
  * ChatBot.tsx — Voltride Assistant floating chat widget (Module 27)
  */
 import React, { useState, useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
 import { chatApi } from "@/lib/chat";
 
 interface ChatBotProps {
@@ -12,6 +13,9 @@ interface ChatBotProps {
 }
 
 export default function ChatBot({ tripId, bookingId }: ChatBotProps) {
+  const pathname = usePathname();
+  const isAdminRoute = pathname?.startsWith("/admin") ?? false;
+
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<{ text: string; sender: "user" | "bot" }[]>([]);
   const [input, setInput] = useState("");
@@ -20,11 +24,17 @@ export default function ChatBot({ tripId, bookingId }: ChatBotProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (isAdminRoute) return;
     chatApi.info().then((info) => setBotName(info.name)).catch(() => setBotName("Voltride Assistant"));
     setMessages([{ text: `Hello! I'm ${botName}, your carpooling assistant. How can I help you today?`, sender: "bot" }]);
-  }, []);
+  }, [isAdminRoute]);
 
-  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+  useEffect(() => {
+    if (isAdminRoute) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, isAdminRoute]);
+
+  if (isAdminRoute) return null;
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();

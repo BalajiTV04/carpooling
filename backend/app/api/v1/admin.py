@@ -645,14 +645,16 @@ class FuelPriceUpdateIn(BaseModel):
 async def admin_get_fuel_prices(user: Dict = Depends(_admin)):
     """Get current fuel prices (admin view)."""
     _ = user
+    db = get_db()
     settings = get_settings()
+    stored = await db.settings.find_one({"_id": "fuel_prices"}) or {}
     return {
-        "petrol": settings.FUEL_PRICE_PETROL,
-        "diesel": settings.FUEL_PRICE_DIESEL,
-        "cng": settings.FUEL_PRICE_CNG,
-        "ev": settings.FUEL_PRICE_EV,
-        "hybrid": settings.FUEL_PRICE_HYBRID,
-        "updated_at": _utcnow().isoformat(),
+        "petrol": float(stored.get("FUEL_PRICE_PETROL", settings.FUEL_PRICE_PETROL)),
+        "diesel": float(stored.get("FUEL_PRICE_DIESEL", settings.FUEL_PRICE_DIESEL)),
+        "cng": float(stored.get("FUEL_PRICE_CNG", settings.FUEL_PRICE_CNG)),
+        "ev": float(stored.get("FUEL_PRICE_EV", settings.FUEL_PRICE_EV)),
+        "hybrid": float(stored.get("FUEL_PRICE_HYBRID", settings.FUEL_PRICE_HYBRID)),
+        "updated_at": (stored.get("updated_at") or _utcnow()).isoformat() if hasattr(stored.get("updated_at") or _utcnow(), "isoformat") else str(stored.get("updated_at") or _utcnow().isoformat()),
     }
 
 
@@ -669,14 +671,19 @@ async def admin_update_fuel_prices(
     updates = {}
     if body.petrol is not None:
         updates["FUEL_PRICE_PETROL"] = body.petrol
+        settings.FUEL_PRICE_PETROL = body.petrol
     if body.diesel is not None:
         updates["FUEL_PRICE_DIESEL"] = body.diesel
+        settings.FUEL_PRICE_DIESEL = body.diesel
     if body.cng is not None:
         updates["FUEL_PRICE_CNG"] = body.cng
+        settings.FUEL_PRICE_CNG = body.cng
     if body.ev is not None:
         updates["FUEL_PRICE_EV"] = body.ev
+        settings.FUEL_PRICE_EV = body.ev
     if body.hybrid is not None:
         updates["FUEL_PRICE_HYBRID"] = body.hybrid
+        settings.FUEL_PRICE_HYBRID = body.hybrid
 
     if not updates:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "no prices to update")
@@ -688,9 +695,13 @@ async def admin_update_fuel_prices(
         upsert=True,
     )
 
-    # Also update in-memory settings (runtime override via env var still takes precedence)
     return {
         "updated": updates,
+        "petrol": settings.FUEL_PRICE_PETROL,
+        "diesel": settings.FUEL_PRICE_DIESEL,
+        "cng": settings.FUEL_PRICE_CNG,
+        "ev": settings.FUEL_PRICE_EV,
+        "hybrid": settings.FUEL_PRICE_HYBRID,
         "updated_at": _utcnow().isoformat(),
         "note": "Fuel prices updated. Restart not required — MongoDB settings override env defaults.",
     }

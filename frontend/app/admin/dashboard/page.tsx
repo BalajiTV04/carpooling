@@ -17,6 +17,8 @@ import {
   UserRoundCheck,
   X,
   Truck,
+  Fuel,
+  BarChart3,
 } from "lucide-react";
 import { useSession } from "@/components/SessionProvider";
 import { NotificationBell } from "@/components/NotificationBell";
@@ -61,6 +63,8 @@ export default function AdminDashboardPage() {
   const [busy, setBusy] = React.useState<string | null>(null);
   const [query, setQuery] = React.useState("");
   const [vehicles, setVehicles] = React.useState<PendingVehicle[]>([]);
+  const [fuelPrices, setFuelPrices] = React.useState<{ petrol: string; diesel: string }>({ petrol: "104.5", diesel: "90.5" });
+  const [chartData, setChartData] = React.useState<{ labels: string[]; series: any } | null>(null);
 
   const loadConsole = React.useCallback(async () => {
     setLoading(true);
@@ -116,6 +120,20 @@ export default function AdminDashboardPage() {
       } catch {
         /* vehicle requests are non-critical; leave empty */ }
     };
+    const loadFuelPrices = async () => {
+      try {
+        const fp = await adminApi.fuelPrices();
+        setFuelPrices({ petrol: String(fp.petrol), diesel: String(fp.diesel) });
+      } catch {
+        /* fallback to defaults */ }
+    };
+    const loadCharts = async () => {
+      try {
+        const ch = await adminApi.adminChartsExpanded(7);
+        setChartData({ labels: ch.labels ?? [], series: ch.series ?? {} });
+      } catch {
+        /* charts are non-critical */ }
+    };
     await Promise.all([
       loadStats(),
       loadProfile(),
@@ -124,6 +142,8 @@ export default function AdminDashboardPage() {
       loadDrivers(),
       loadTripRequests(),
       loadVehicles(),
+      loadFuelPrices(),
+      loadCharts(),
     ]);
     setLoading(false);
   }, []);
@@ -257,6 +277,26 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const saveFuelPrices = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const petrol = Number(fuelPrices.petrol);
+    const diesel = Number(fuelPrices.diesel);
+    if (!petrol || petrol <= 0 || !diesel || diesel <= 0) {
+      setError("Please enter valid positive petrol and diesel prices.");
+      return;
+    }
+    setBusy("fuel-prices");
+    setError(null);
+    try {
+      await adminApi.updateFuelPrices({ petrol, diesel });
+      setNotice(`Platform fuel prices updated: Petrol ₹${petrol.toFixed(2)}/L, Diesel ₹${diesel.toFixed(2)}/L.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to update fuel prices.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (!ready || !user?.roles?.includes("admin")) return null;
 
   const filteredUsers = users.filter((account) => {
@@ -281,7 +321,7 @@ export default function AdminDashboardPage() {
           <main className="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">
             {error && <Alert variant="danger" className="mb-5">{error}</Alert>}
             {notice && <Alert variant="success" className="mb-5 flex items-center justify-between gap-3"><span>{notice}</span><button onClick={() => setNotice(null)} aria-label="Dismiss message"><X className="h-4 w-4" /></button></Alert>}
-            {loading ? <LoadingWorkspace /> : <Workspace section={section} stats={stats} profile={profile} users={filteredUsers} alerts={alerts} drivers={drivers} tripRequests={tripRequests} vehicles={vehicles} query={query} busy={busy} onQueryChange={setQuery} onSaveProfile={saveProfile} onChangePassword={changePassword} onUpdateUser={updateUserStatus} onResolveAlert={resolveAlert} onDecideDriver={decideDriver} onDecideTripRequest={decideTripRequest} onVerifyVehicle={verifyVehicle} />}
+            {loading ? <LoadingWorkspace /> : <Workspace section={section} stats={stats} profile={profile} users={filteredUsers} alerts={alerts} drivers={drivers} tripRequests={tripRequests} vehicles={vehicles} fuelPrices={fuelPrices} chartData={chartData} query={query} busy={busy} onQueryChange={setQuery} onFuelPriceChange={setFuelPrices} onSaveFuelPrices={saveFuelPrices} onSaveProfile={saveProfile} onChangePassword={changePassword} onUpdateUser={updateUserStatus} onResolveAlert={resolveAlert} onDecideDriver={decideDriver} onDecideTripRequest={decideTripRequest} onVerifyVehicle={verifyVehicle} />}
           </main>
         </div>
       </div>
@@ -294,20 +334,279 @@ function Sidebar({ active, userName, onSelect, onLogout, close }: { active: Sect
   return <><div className="flex items-center justify-between border-b border-line px-6 py-5"><div className="flex items-center gap-3"><div className="rounded-xl bg-brand-teal/15 p-2 text-brand-teal"><ShieldCheck className="h-5 w-5" /></div><div><p className="font-display font-bold">VoltRide</p><p className="text-xs text-muted">Admin workspace</p></div></div>{close && <button onClick={close} className="rounded-lg p-2 text-muted hover:bg-card"><X className="h-5 w-5" /></button>}</div><nav className="flex-1 space-y-1 px-4 py-5">{NAV_ITEMS.map((item) => { const Icon = item.icon; const selected = active === item.id; return <button key={item.id} onClick={() => onSelect(item.id)} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${selected ? "bg-brand text-white shadow-sm" : "text-muted hover:bg-card hover:text-ink"}`}><Icon className="h-5 w-5" />{item.label}</button>; })}</nav><div className="border-t border-line p-4"><div className="mb-3 rounded-xl bg-card px-4 py-3"><p className="truncate text-sm font-semibold text-ink">{userName}</p><p className="text-xs text-muted">Administrator</p></div><button onClick={onLogout} className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium text-muted transition hover:bg-danger/10 hover:text-danger"><LogOut className="h-5 w-5" />Logout</button></div></>;
 }
 
-function Workspace(props: { section: Section; stats: AdminStats | null; profile: FullProfile | null; users: AdminUser[]; alerts: AdminAlert[]; drivers: AdminDriver[]; tripRequests: AdminTripRequest[]; vehicles: PendingVehicle[]; query: string; busy: string | null; onQueryChange: (value: string) => void; onSaveProfile: (event: React.FormEvent<HTMLFormElement>) => void; onChangePassword: (event: React.FormEvent<HTMLFormElement>) => void; onUpdateUser: (user: AdminUser) => void; onResolveAlert: (id: string) => void; onDecideDriver: (id: string, decision: "approved" | "rejected") => void; onDecideTripRequest: (id: string, decision: "approved" | "rejected") => void; onVerifyVehicle: (id: string, decision: "verified" | "rejected") => void }) {
-  const { section, stats, profile, users, alerts, drivers, tripRequests, vehicles, query, busy } = props;
+function Workspace(props: { section: Section; stats: AdminStats | null; profile: FullProfile | null; users: AdminUser[]; alerts: AdminAlert[]; drivers: AdminDriver[]; tripRequests: AdminTripRequest[]; vehicles: PendingVehicle[]; fuelPrices: { petrol: string; diesel: string }; chartData: { labels: string[]; series: any } | null; query: string; busy: string | null; onQueryChange: (value: string) => void; onFuelPriceChange: (val: { petrol: string; diesel: string }) => void; onSaveFuelPrices: (event: React.FormEvent<HTMLFormElement>) => void; onSaveProfile: (event: React.FormEvent<HTMLFormElement>) => void; onChangePassword: (event: React.FormEvent<HTMLFormElement>) => void; onUpdateUser: (user: AdminUser) => void; onResolveAlert: (id: string) => void; onDecideDriver: (id: string, decision: "approved" | "rejected") => void; onDecideTripRequest: (id: string, decision: "approved" | "rejected") => void; onVerifyVehicle: (id: string, decision: "verified" | "rejected") => void }) {
+  const { section, stats, profile, users, alerts, drivers, tripRequests, vehicles, fuelPrices, chartData, query, busy } = props;
   if (section === "profile") return <ProfileSection profile={profile} busy={busy} onSave={props.onSaveProfile} onPassword={props.onChangePassword} />;
   if (section === "map") return <MapSection stats={stats} />;
   if (section === "users") return <UsersSection users={users} query={query} busy={busy} onQueryChange={props.onQueryChange} onUpdate={props.onUpdateUser} />;
   if (section === "alerts") return <AlertsSection alerts={alerts} busy={busy} onResolve={props.onResolveAlert} />;
   if (section === "requests") return <RequestsSection drivers={drivers} tripRequests={tripRequests} busy={busy} onDecide={props.onDecideDriver} onDecideTrip={props.onDecideTripRequest} />;
   if (section === "vehicles") return <VehiclesSection vehicles={vehicles} busy={busy} onVerify={props.onVerifyVehicle} />;
-  return <OverviewSection stats={stats} alerts={alerts} drivers={drivers} />;
+  return <OverviewSection stats={stats} alerts={alerts} drivers={drivers} fuelPrices={fuelPrices} chartData={chartData} busy={busy} onFuelPriceChange={props.onFuelPriceChange} onSaveFuelPrices={props.onSaveFuelPrices} />;
 }
 
-function OverviewSection({ stats, alerts, drivers }: { stats: AdminStats | null; alerts: AdminAlert[]; drivers: AdminDriver[] }) {
-  const cards = [["Total users", stats?.users.total ?? 0, Users, "Registered accounts"], ["Active drivers", stats?.users.drivers ?? 0, UserRoundCheck, "Driver accounts"], ["Live trips", stats?.trips.live ?? 0, MapPinned, "Currently in progress"], ["Open alerts", stats?.alerts.open ?? 0, AlertTriangle, "Need attention"]] as const;
-  return <div className="space-y-6"><div><h2 className="font-display text-2xl font-bold">Platform overview</h2><p className="mt-1 text-sm text-muted">Monitor platform activity and complete administrative work.</p></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{cards.map(([label, value, Icon, hint]) => <div key={label} className={`${panelClass} p-5`}><div className="flex items-start justify-between"><div><p className="text-sm text-muted">{label}</p><p className="mt-2 text-3xl font-bold text-ink">{value}</p><p className="mt-2 text-xs text-muted">{hint}</p></div><div className="rounded-xl bg-brand-teal/10 p-3 text-brand-teal"><Icon className="h-5 w-5" /></div></div></div>)}</div><div className="grid gap-6 xl:grid-cols-2"><section className={`${panelClass} p-6`}><div className="mb-5 flex items-center justify-between"><div><h3 className="font-semibold">Pending driver requests</h3><p className="text-sm text-muted">Drivers waiting for approval.</p></div><span className="rounded-full bg-warn/10 px-3 py-1 text-sm font-semibold text-warn">{drivers.length}</span></div>{drivers.length ? <div className="space-y-3">{drivers.slice(0, 4).map((driver) => <div className="flex items-center justify-between rounded-xl bg-card px-4 py-3" key={driver.id}><div><p className="font-medium">{driver.full_name || "Unnamed driver"}</p><p className="text-xs text-muted">{driver.phone || "No phone"}</p></div><span className="text-xs font-medium text-warn">Pending</span></div>)}</div> : <Empty label="No driver approvals are waiting." />}</section><section className={`${panelClass} p-6`}><div className="mb-5 flex items-center justify-between"><div><h3 className="font-semibold">Recent open alerts</h3><p className="text-sm text-muted">Safety and operational events.</p></div><span className="rounded-full bg-danger/10 px-3 py-1 text-sm font-semibold text-danger">{alerts.length}</span></div>{alerts.length ? <div className="space-y-3">{alerts.slice(0, 4).map((alert) => <div className="flex items-center justify-between rounded-xl bg-card px-4 py-3" key={alert.id}><div><p className="font-medium capitalize">{alert.type.replaceAll("_", " ")}</p><p className="text-xs text-muted">{alert.source_name || "Route information unavailable"}</p></div><Severity severity={alert.severity} /></div>)}</div> : <Empty label="No open alerts right now." />}</section></div></div>;
+function OverviewSection({
+  stats,
+  alerts,
+  drivers,
+  fuelPrices,
+  chartData,
+  busy,
+  onFuelPriceChange,
+  onSaveFuelPrices,
+}: {
+  stats: AdminStats | null;
+  alerts: AdminAlert[];
+  drivers: AdminDriver[];
+  fuelPrices: { petrol: string; diesel: string };
+  chartData: { labels: string[]; series: any } | null;
+  busy: string | null;
+  onFuelPriceChange: (val: { petrol: string; diesel: string }) => void;
+  onSaveFuelPrices: (event: React.FormEvent<HTMLFormElement>) => void;
+}) {
+  const cards = [
+    ["Total users", stats?.users.total ?? 0, Users, "Registered accounts"],
+    ["Active drivers", stats?.users.drivers ?? 0, UserRoundCheck, "Driver accounts"],
+    ["Live trips", stats?.trips.live ?? 0, MapPinned, "Currently in progress"],
+    ["Open alerts", stats?.alerts.open ?? 0, AlertTriangle, "Need attention"],
+  ] as const;
+
+  const labels = chartData?.labels ?? [];
+  const tripsSeries: number[] = chartData?.series?.trips ?? [];
+  const bookingsSeries: number[] = chartData?.series?.bookings ?? [];
+  const signupsSeries: number[] = chartData?.series?.signups ?? [];
+  const occupancySeries: number[] = chartData?.series?.occupancy_pct ?? [];
+  const maxActivity = Math.max(1, ...tripsSeries, ...bookingsSeries, ...signupsSeries);
+
+  const totalUsers = Math.max(1, stats?.users.total ?? 1);
+  const driversCount = stats?.users.drivers ?? 0;
+  const passengersCount = Math.max(0, totalUsers - driversCount);
+  const driverPct = Math.round((driversCount / totalUsers) * 100);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="font-display text-2xl font-bold">Platform overview</h2>
+        <p className="mt-1 text-sm text-muted">Monitor platform activity, configure fuel rates, and complete administrative work.</p>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {cards.map(([label, value, Icon, hint]) => (
+          <div key={label} className={`${panelClass} p-5`}>
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="text-sm text-muted">{label}</p>
+                <p className="mt-2 text-3xl font-bold text-ink">{value}</p>
+                <p className="mt-2 text-xs text-muted">{hint}</p>
+              </div>
+              <div className="rounded-xl bg-brand-teal/10 p-3 text-brand-teal">
+                <Icon className="h-5 w-5" />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Admin Fuel Price Control + Analytics Charts */}
+      <div className="grid gap-6 xl:grid-cols-12">
+        {/* Petrol & Diesel Price Settings */}
+        <section className={`${panelClass} p-6 xl:col-span-4`}>
+          <div className="mb-4 flex items-center gap-3">
+            <div className="rounded-xl bg-brand-teal/10 p-2.5 text-brand-teal">
+              <Fuel className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="font-semibold text-ink">Fuel Price Controls</h3>
+              <p className="text-xs text-muted">Set platform-wide Petrol &amp; Diesel rates (drivers cannot edit).</p>
+            </div>
+          </div>
+          <form onSubmit={onSaveFuelPrices} className="space-y-4">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-muted">
+              Petrol Price (₹ / Litre)
+              <input
+                type="number"
+                step="0.1"
+                min="30"
+                max="300"
+                value={fuelPrices.petrol}
+                onChange={(e) => onFuelPriceChange({ ...fuelPrices, petrol: e.target.value })}
+                className={`${inputClass} mt-1.5`}
+                required
+              />
+            </label>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-muted">
+              Diesel Price (₹ / Litre)
+              <input
+                type="number"
+                step="0.1"
+                min="30"
+                max="300"
+                value={fuelPrices.diesel}
+                onChange={(e) => onFuelPriceChange({ ...fuelPrices, diesel: e.target.value })}
+                className={`${inputClass} mt-1.5`}
+                required
+              />
+            </label>
+            <Button type="submit" disabled={busy === "fuel-prices"} className="w-full">
+              {busy === "fuel-prices" ? "Updating Prices…" : "Update Fuel Prices"}
+            </Button>
+          </form>
+        </section>
+
+        {/* Platform Activity Bar Chart (7 Days) */}
+        <section className={`${panelClass} p-6 xl:col-span-8`}>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="rounded-xl bg-brand/10 p-2 text-brand">
+                <BarChart3 className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="font-semibold text-ink">7-Day Platform Activity</h3>
+                <p className="text-xs text-muted">Daily trips hosted, passenger bookings, and new signups.</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 text-[11px] text-muted">
+              <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-brand-teal inline-block" /> Trips</span>
+              <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-brand inline-block" /> Bookings</span>
+              <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-amber-400 inline-block" /> Signups</span>
+            </div>
+          </div>
+
+          {labels.length === 0 ? (
+            <Empty label="Chart data is loading or unavailable." />
+          ) : (
+            <div className="space-y-4">
+              <div className="grid grid-cols-7 gap-2 items-end h-44 pt-4 border-b border-line pb-2">
+                {labels.map((day, idx) => {
+                  const tVal = tripsSeries[idx] ?? 0;
+                  const bVal = bookingsSeries[idx] ?? 0;
+                  const sVal = signupsSeries[idx] ?? 0;
+                  const tH = Math.max(4, Math.round((tVal / maxActivity) * 100));
+                  const bH = Math.max(4, Math.round((bVal / maxActivity) * 100));
+                  const sH = Math.max(4, Math.round((sVal / maxActivity) * 100));
+                  return (
+                    <div key={day} className="flex flex-col items-center gap-1.5 h-full justify-end">
+                      <div className="flex items-end gap-1 h-32 w-full justify-center">
+                        <div
+                          title={`Trips: ${tVal}`}
+                          style={{ height: `${tH}%` }}
+                          className="w-2.5 rounded-t bg-brand-teal transition-all"
+                        />
+                        <div
+                          title={`Bookings: ${bVal}`}
+                          style={{ height: `${bH}%` }}
+                          className="w-2.5 rounded-t bg-brand transition-all"
+                        />
+                        <div
+                          title={`Signups: ${sVal}`}
+                          style={{ height: `${sH}%` }}
+                          className="w-2.5 rounded-t bg-amber-400 transition-all"
+                        />
+                      </div>
+                      <span className="text-[10px] text-muted">{day.slice(5)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Seat Occupancy & User Ratio Strip */}
+              <div className="grid gap-4 sm:grid-cols-2 pt-1">
+                <div className="rounded-xl bg-card p-3.5">
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-semibold text-ink">Seat Occupancy (Last 7 Days)</span>
+                    <span className="text-brand-teal font-bold">
+                      {occupancySeries.length ? `${Math.round(occupancySeries.reduce((a, b) => a + b, 0) / occupancySeries.length)}% avg` : "0%"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-7 gap-1.5 items-end h-12">
+                    {labels.map((day, idx) => {
+                      const occ = occupancySeries[idx] ?? 0;
+                      return (
+                        <div key={day} className="flex flex-col items-center gap-1 h-full justify-end">
+                          <div
+                            title={`${day}: ${occ}% occupancy`}
+                            style={{ height: `${Math.max(8, occ)}%` }}
+                            className="w-full rounded bg-emerald-500/70"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-card p-3.5 flex flex-col justify-between">
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="font-semibold text-ink">User Role Distribution</span>
+                    <span className="text-muted">{driversCount} Drivers · {passengersCount} Riders</span>
+                  </div>
+                  <div className="h-3 w-full rounded-full bg-surface overflow-hidden flex">
+                    <div style={{ width: `${driverPct}%` }} className="bg-brand-teal h-full" />
+                    <div style={{ width: `${100 - driverPct}%` }} className="bg-brand h-full" />
+                  </div>
+                  <div className="flex justify-between text-[11px] text-muted mt-2">
+                    <span>Drivers: {driverPct}%</span>
+                    <span>Passengers: {100 - driverPct}%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <div className="grid gap-6 xl:grid-cols-2">
+        <section className={`${panelClass} p-6`}>
+          <div className="mb-5 flex items-center justify-between">
+            <div>
+              <h3 className="font-semibold">Pending driver requests</h3>
+              <p className="text-sm text-muted">Drivers waiting for approval.</p>
+            </div>
+            <span className="rounded-full bg-warn/10 px-3 py-1 text-sm font-semibold text-warn">{drivers.length}</span>
+          </div>
+          {drivers.length ? (
+            <div className="space-y-3">
+              {drivers.slice(0, 4).map((driver) => (
+                <div className="flex items-center justify-between rounded-xl bg-card px-4 py-3" key={driver.id}>
+                  <div>
+                    <p className="font-medium">{driver.full_name || "Unnamed driver"}</p>
+                    <p className="text-xs text-muted">{driver.phone || "No phone"}</p>
+                  </div>
+                  <span className="text-xs font-medium text-warn">Pending</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <Empty label="No driver approvals are waiting." />
+          )}
+        </section>
+
+        <section className={`${panelClass} p-6`}>
+          <div className="mb-5 flex items-center justify-between">
+            <div>
+              <h3 className="font-semibold">Recent open alerts</h3>
+              <p className="text-sm text-muted">Safety and operational events.</p>
+            </div>
+            <span className="rounded-full bg-danger/10 px-3 py-1 text-sm font-semibold text-danger">{alerts.length}</span>
+          </div>
+          {alerts.length ? (
+            <div className="space-y-3">
+              {alerts.slice(0, 4).map((alert) => (
+                <div className="flex items-center justify-between rounded-xl bg-card px-4 py-3" key={alert.id}>
+                  <div>
+                    <p className="font-medium capitalize">{alert.type.replaceAll("_", " ")}</p>
+                    <p className="text-xs text-muted">{alert.source_name || "Route information unavailable"}</p>
+                  </div>
+                  <Severity severity={alert.severity} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <Empty label="No open alerts right now." />
+          )}
+        </section>
+      </div>
+    </div>
+  );
 }
 
 function ProfileSection({ profile, busy, onSave, onPassword }: { profile: FullProfile | null; busy: string | null; onSave: (event: React.FormEvent<HTMLFormElement>) => void; onPassword: (event: React.FormEvent<HTMLFormElement>) => void }) { return <div className="space-y-6"><div><h2 className="font-display text-2xl font-bold">My profile</h2><p className="mt-1 text-sm text-muted">View your administrator details, update username/email, or change your password.</p></div><div className="grid gap-6 xl:grid-cols-2"><section className={`${panelClass} p-6`}><div className="mb-5 flex items-center gap-3"><div className="rounded-full bg-brand-teal/10 p-3 text-brand-teal"><UserCog className="h-5 w-5" /></div><div><h3 className="font-semibold">Admin details</h3><p className="text-sm text-muted">Update username and email only.</p></div></div><form onSubmit={onSave} className="space-y-4"><label className="block text-sm font-medium">Username<input name="full_name" className={`${inputClass} mt-1.5`} defaultValue={profile?.full_name ?? ""} required /></label><label className="block text-sm font-medium">Email<input name="email" type="email" className={`${inputClass} mt-1.5`} defaultValue={profile?.email ?? ""} placeholder="admin@example.com" /></label><div className="rounded-xl bg-card px-4 py-3 text-sm"><p className="text-muted">Login phone</p><p className="mt-1 font-medium">{profile?.phone ?? "—"}</p></div><Button type="submit" disabled={busy === "profile"}>{busy === "profile" ? "Saving…" : "Update details"}</Button></form></section><section className={`${panelClass} p-6`}><div className="mb-5 flex items-center gap-3"><div className="rounded-full bg-brand/10 p-3 text-brand"><LockKeyhole className="h-5 w-5" /></div><div><h3 className="font-semibold">Change password</h3><p className="text-sm text-muted">Use your current password to confirm this change.</p></div></div><form onSubmit={onPassword} className="space-y-4"><label className="block text-sm font-medium">Current password<input name="current_password" type="password" className={`${inputClass} mt-1.5`} required /></label><label className="block text-sm font-medium">New password<input name="new_password" type="password" minLength={6} className={`${inputClass} mt-1.5`} required /></label><Button type="submit" variant="secondary" disabled={busy === "password"}>{busy === "password" ? "Changing…" : "Change password"}</Button></form></section></div></div>; }
