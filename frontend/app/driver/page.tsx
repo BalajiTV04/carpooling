@@ -1323,12 +1323,94 @@ function DriverConsoleInner() {
                               <p className="font-bold text-ink">{t.distance_km || "—"} km</p>
                             </div>
                             <div>
-                              <p className="text-muted text-[10px]">Share / Seat</p>
-                              <p className="font-bold text-brand-teal">
-                                {t.cost_per_seat ? `₹${t.cost_per_seat}` : "Calculated"}
+                              <p className="text-muted text-[10px]">
+                                {t.cost_summary?.driver_share != null ? "Driver Share" : "Share / Seat"}
                               </p>
+                              <div className="flex items-center justify-center gap-1 flex-wrap">
+                                {t.cost_summary?.driver_fare_changed && t.cost_summary?.previous_driver_share != null && (
+                                  <span className="text-[11px] line-through text-muted">
+                                    ₹{Math.round(t.cost_summary.previous_driver_share)}
+                                  </span>
+                                )}
+                                <p className="font-bold text-brand-teal">
+                                  {t.cost_summary?.driver_share != null
+                                    ? `₹${Math.round(t.cost_summary.driver_share)}`
+                                    : t.cost_per_seat
+                                    ? `₹${t.cost_per_seat}`
+                                    : "Calculated"}
+                                </p>
+                              </div>
                             </div>
                           </div>
+
+                          {/* Driver & Passenger Dynamic Fare Reduction Summary */}
+                          {(() => {
+                            const tripPassengers = incomingRequests.filter(
+                              (r) =>
+                                r.trip_id === t.id &&
+                                (r.status === "accepted" || r.status === "confirmed" || r.status === "completed")
+                            );
+                            const drvPrev = t.cost_summary?.previous_driver_share;
+                            const drvCurr = t.cost_summary?.driver_share;
+                            const drvSaved =
+                              drvPrev != null && drvCurr != null && drvPrev > drvCurr
+                                ? Math.round(drvPrev - drvCurr)
+                                : 0;
+
+                            if (tripPassengers.length === 0 && drvSaved === 0) return null;
+                            return (
+                              <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs space-y-2">
+                                {drvSaved > 0 && (
+                                  <div className="flex items-center justify-between font-semibold text-emerald-400">
+                                    <span>🎉 Driver Share Reduced:</span>
+                                    <span>
+                                      <span className="line-through text-muted mr-1">₹{Math.round(drvPrev!)}</span>
+                                      → ₹{Math.round(drvCurr!)} (Saved ₹{drvSaved}!)
+                                    </span>
+                                  </div>
+                                )}
+                                {tripPassengers.length > 0 && (
+                                  <div className="space-y-1 pt-1 border-t border-emerald-500/20">
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                      Passenger Fare Division ({tripPassengers.length} Joined)
+                                    </p>
+                                    {tripPassengers.map((p) => {
+                                      const curr = p.cost_share ?? p.estimated_contribution;
+                                      const prev = p.previous_amount;
+                                      const changed = prev != null && curr != null && prev > curr;
+                                      return (
+                                        <div key={p.id} className="flex items-center justify-between text-[11px]">
+                                          <span className="text-ink truncate max-w-[160px]">
+                                            {p.passenger_name || "Passenger"} ({p.pickup?.name || "Pickup"})
+                                          </span>
+                                          <span className="font-semibold text-brand-teal">
+                                            {changed && (
+                                              <span className="line-through text-muted mr-1.5">₹{Math.round(prev!)}</span>
+                                            )}
+                                            ₹{curr != null ? Math.round(curr) : "—"}
+                                            {changed && (
+                                              <span className="ml-1 text-emerald-400">
+                                                (-₹{Math.round(prev! - curr!)})
+                                              </span>
+                                            )}
+                                          </span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                                {t.cost_summary?.segments && t.cost_summary.segments.length > 0 && (
+                                  <div className="pt-1 border-t border-emerald-500/20 text-[10px] text-muted flex flex-wrap gap-1.5">
+                                    {t.cost_summary.segments.map((seg, i) => (
+                                      <span key={i} className="rounded bg-surface/70 px-1.5 py-0.5">
+                                        {seg.from_km}–{seg.to_km}km: ₹{Math.round(seg.cost)} ÷ {seg.occupants} = ₹{Math.round(seg.per_person)}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           {/* Pending passenger booking requests alert on trip card */}
                           {(() => {

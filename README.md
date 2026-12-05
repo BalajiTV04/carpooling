@@ -54,7 +54,11 @@ VoltRide matches riders to drivers heading the same way, optimizing for corridor
 - **Flexible cancellation policy** — passengers can cancel bookings (`requested`, `accepted`, or `confirmed`) up until trip departure/completion. Cancellations immediately restore seat availability and re-split remaining occupant fares.
 - **Trip completion & driver ratings** — drivers mark destination reached with `Complete Trip ✓`, which notifies passengers and surfaces a 1–5 star rating & feedback card. Ratings instantly synchronize to the driver's public profile and admin console.
 - **Live tracking & safety monitoring** — real-time vehicle GPS ping broadcasting, active route polyline tracking, and instant SOS alerts.
-- **Driver, passenger & admin workspaces** — purpose-built consoles for drivers (hosting live, monthly, or long trips with mileage/fuel calculators), passengers (search, book, track, cancel, rate), and admins (system-wide moderation, trip approvals, user management).
+- **Admin-managed fuel pricing (Petrol & Diesel)** — administrators configure platform-wide Petrol and Diesel rates (`POST /api/v1/admin/fuel-prices`, persisted in MongoDB `settings`). Drivers see the active rate as read-only (`Admin Rate`) during trip creation and cannot override fuel prices.
+- **Vehicle seat capacity model (`seat_capacity` vs `seats_total`)** — `seat_capacity` stores total seats including the driver (e.g., 5), while `seats_total` stores available passenger seats (`seat_capacity - 1`, e.g., 4). Trip creation uses `seats_total` directly so a 5-seat car accurately offers up to 4 passenger seats.
+- **Waitlist booking requests & nearest-detour ranking** — trips configured with `allow_waitlist_requests: true` allow more passengers to request seats than the vehicle's available capacity (e.g., 4 members requesting a 3-seat Karnataka trip). The Driver Console automatically groups and ranks pending requests by **nearest detour (`detour_km` ascending)** and **match/AI score**, clearly labeling Rank #1–#3 (Recommended) vs. Rank #4+ (Over Seat Limit) while enforcing seat limits atomically on acceptance.
+- **Voltride Assistant AI ChatBot (Module 27)** — floating assistant on rider and driver pages (`/chat/info`, `/chat/message`, `/chat/route-details`, `/chat/fare-breakdown`), automatically hidden on `/admin` and `/admin/login` routes.
+- **Driver, passenger & admin workspaces** — purpose-built consoles for drivers (hosting live, monthly, or long trips, detour-ranked passenger requests, live GPS broadcasting), passengers (search, book, track, cancel, rate), and admins (7-day analytics charts, fuel price controls, fleet map, trip/driver/vehicle approvals, user management).
 
 ---
 
@@ -165,6 +169,7 @@ Open `http://localhost:3000` in your browser. Register as a driver or passenger,
 | 24 | Analytics | — |
 | 25 | Deploy & harden | ✅ Verified |
 | 26 | Driver-chosen route & multi-alternative selection | ✅ Verified |
+| 27 | Voltride Assistant AI ChatBot (hidden on admin routes) | ✅ Verified |
 
 ## Architecture
 
@@ -266,7 +271,8 @@ carpooling/                         # monorepo root
 │   │   │       ├── cost.py         # cost calculation per booking
 │   │   │       ├── notifications.py# push/notifications handling
 │   │   │       ├── ratings.py      # create, get ratings
-│   │   │       ├── admin.py        # db admin endpoints
+│   │   │       ├── admin.py        # db admin, charts, fuel prices, approvals, fleet endpoints
+│   │   │       ├── chat.py         # Module 27 AI chatbot (info, message, route-details, fare-breakdown)
 │   │   │       ├── vehicles.py     # vehicle CRUD
 │   │   │       ├── profiles.py     # profile management
 │   │   │       ├── recurring.py    # recurring ride series
@@ -324,7 +330,9 @@ carpooling/                         # monorepo root
 │   │   ├── profile/                # user profile page
 │   │   ├── requests/               # passenger trip requests
 │   │   ├── bookings/               # booking management
-│   │   ├── admin/                  # admin dashboard
+│   │   ├── admin/                  # admin dashboard (/admin/dashboard, /admin/login)
+│   │   ├── driver/                 # driver workspace (host trip, my trips, tracking, detour-ranked requests, garage)
+│   │   ├── passenger/              # passenger workspace (find rides, live GPS, bookings, fare history, ratings)
 │   │   ├── not-found.tsx           # 404 page
 │   │   └── error.tsx               # error page
 │   ├── components/
@@ -725,6 +733,10 @@ Full OpenAPI spec is available at `/docs` (Swagger UI) and `/redoc`.
 | `GET` | `/admin/alerts` | Moderation queue (open + critical first) | `Authorization: Bearer <admin token>` | List of safety alerts |
 | `POST` | `/admin/alerts/{id}/resolve` | Close a safety alert | `Authorization: Bearer <admin token>` | `{ok, alert_id, status}` |
 | `GET` | `/admin/tracking/active` | Fleet-wide live monitoring: all active trips with latest fix, progress, open alerts, watcher count | `Authorization: Bearer <admin token>` | `{count, trips: [...]}` |
+| `GET` | `/admin/fuel-prices` | Get active platform fuel prices (MongoDB `settings` + env fallback) | `Authorization: Bearer <admin token>` | `{petrol, diesel, cng, ev, hybrid, updated_at}` |
+| `POST` | `/admin/fuel-prices` | Update platform Petrol/Diesel/CNG/EV/Hybrid prices (persists in MongoDB & updates runtime config) | `Authorization: Bearer <admin token>`, `{petrol?, diesel?, cng?, ev?, hybrid?}` | `{updated, petrol, diesel, ..., updated_at, note}` |
+| `GET` | `/admin/charts` | 7-day daily counts for signups, trips, bookings, and alerts | `Authorization: Bearer <admin token>`, `days` (1–90) | `{labels, days, series: {signups, trips, bookings, alerts}}` |
+| `GET` | `/admin/charts/expanded` | Expanded 7-day analytics: signups, trips, bookings, completed trips, revenue (INR), seat occupancy %, seats utilized | `Authorization: Bearer <admin token>`, `days` (1–90) | `{labels, days, series: {...}, generated_at}` |
 
 ### Ratings endpoints (`/ratings/`) — Module 22
 
@@ -763,8 +775,17 @@ Full OpenAPI spec is available at `/docs` (Swagger UI) and `/redoc`.
 
 | Method | Endpoint | Description | Request | Response |
 |--------|----------|-------------|---------|----------|
-| `GET` | `/fuel/prices` | Current fuel prices per litre (petrol, diesel, CNG, EV, hybrid) | — | `{petrol, diesel, cng, ev, hybrid}` |
-| `POST` | `/fuel/calculate` | Estimate fuel cost for a route | `{distance_km, fuel_type, mileage_kmpl}` | `{cost_inr, litres}` |
+| `GET` | `/fuel/price` | Current platform fuel prices per litre (reads admin-configured overrides from MongoDB `settings`) | — | `{petrol, diesel, cng, ev, hybrid, updated_at}` |
+| `GET` | `/fuel/distance` | Haversine distance + fuel cost estimate between two coordinates | `from_lat`, `from_lng`, `to_lat`, `to_lng`, `fuel_type`, `mileage_kmpl`, `seats` | `{distance_km, fuel_type, fuel_price_per_litre, mileage_kmpl, estimated_fuel_cost, cost_per_km, per_passenger_share}` |
+
+### Chatbot endpoints (`/chat/`) — Module 27
+
+| Method | Endpoint | Description | Request | Response |
+|--------|----------|-------------|---------|----------|
+| `GET` | `/chat/info` | Assistant metadata & capabilities | — | `{name, provider, model, capabilities, has_api_key, generated_at}` |
+| `POST` | `/chat/message` | Send message to Voltride Assistant (optionally scoped to a trip or booking) | `{message, trip_id?, booking_id?}` | `{reply, model, generated_at}` |
+| `GET` | `/chat/route-details` | Structured route & fare context for a trip | `trip_id` | `{trip_id, source, destination, distance_km, duration_min, cost_per_seat, ...}` |
+| `GET` | `/chat/fare-breakdown` | Structured fare breakdown for a booking | `booking_id` | `{booking_id, trip_id, seats, cost_per_seat, total_amount, ...}` |
 
 ### Cost endpoints (`/cost/`) — Module 12
 
@@ -1726,7 +1747,9 @@ python init_db.py   # safe to rerun; creates missing collections, collMods exist
 
 ### Seed data separation
 
-Seed scripts (`seed.py`, `seed_demo.py`, `seed_admin.py`) insert **demo accounts and trip history only** — never run against production.
+Seed scripts (`seed.py`, `seed_demo.py`, `seed_admin.py`, `scripts/seed_karnataka_waitlist.py`) insert **demo accounts and trip history only** — never run against production.
+
+- **`backend/scripts/seed_karnataka_waitlist.py`**: Seeds a Karnataka demo trip (`Hebbal Flyover, Bengaluru → Electronic City Phase 1, Bengaluru`) with **3 available seats** (`allow_waitlist_requests: true`) and **4 passenger booking requests** at varying corridor detours (`0.12 km`, `0.58 km`, `1.24 km`, `3.45 km`) to demonstrate nearest-detour ranking in the Driver Console (`+919900112200` / `pass1234`).
 
 ---
 
@@ -1743,11 +1766,11 @@ The root README documents the Next.js monorepo. The static port is documented in
 
 ### Key Next.js routes
 
-`/`, `/login`, `/register`, `/verify`, `/me`, `/trips`, `/garage`, `/profile`, `/requests`, `/bookings`, `/admin`, `/not-found`, `/error`.
+`/`, `/login`, `/register`, `/verify`, `/me`, `/driver`, `/passenger`, `/trips`, `/garage`, `/profile`, `/requests`, `/bookings`, `/admin`, `/admin/login`, `/admin/dashboard`, `/not-found`, `/error`.
 
 ### Key UI primitives (`components/ui/`)
 
-`Button`, `Card`, `Input`, `Badge`, `Avatar`, `Separator`, `TripCard`, `RideCard`, `MatchCard`, `DetourRideCard`, `VehicleTrackingCard`, `StatusPill`, `ThemeToggle`, `LiveTrack`, `RouteMap`, `PlacePicker`, `PickupChooser`, `StarPicker`, `Stars`, `CollectionCard`, `FeatureGrid`, `LiveCorridorMap`, `SafetyBanner`, `RateRideCard`, `TripCostCard`, `TrustSignals`, `VehicleArt`, `VehicleCard`, `VehicleForm`, `BookingPanel`, `MatchPipeline`, `NotificationBell`.
+`Button`, `Card`, `Input`, `Badge`, `Avatar`, `Separator`, `TripCard`, `RideCard`, `MatchCard`, `DetourRideCard`, `VehicleTrackingCard`, `StatusPill`, `ThemeToggle`, `LiveTrack`, `RouteMap`, `RouteSelector`, `PlacePicker`, `PickupChooser`, `StarPicker`, `Stars`, `CollectionCard`, `FeatureGrid`, `LiveCorridorMap`, `SafetyBanner`, `RateRideCard`, `TripCostCard`, `TrustSignals`, `VehicleArt`, `VehicleCard`, `VehicleForm`, `BookingPanel`, `MatchPipeline`, `NotificationBell`, `ChatBot`, `AdminFleetMap`, `DriverTrackingConsole`.
 
 ### Design tokens
 
@@ -1781,3 +1804,4 @@ The root README documents the Next.js monorepo. The static port is documented in
 | `v1.0.0` | 2026-01-15 | 25/25 modules complete · 121 tests passing · 92 API routes · 11 MongoDB collections · minimum-detour pickup optimisation · AI ride ranking · live WebSocket tracking · production hardening guard |
 | `v1.1.0` | 2026-11-19 | Detailed README pass — GitHub badges, Quick Start (no-Docker) section, complete Database schema table, frontend env vars, expanded API reference (Admin, Ratings, Notifications, Segments, Safety, Fuel, Cost, Recurring, Advance, Completion, Streaming, Health probes), Module docs index table, expanded Contributing PR checklist & branch naming, consolidated FAQ |
 | `v1.2.0` | 2026-11-22 | **Driver & Passenger Workspace Expansion · Route Selection & Fair Cost Sharing**: <br>• **Driver Workspace**: 3 hosting modes (Live Trips leaving now, 30-day Monthly Pass, Long Trips 1-week advance) · Module 26 multi-route selection with OSRM alternatives + bypass fallback · real-time fuel & itemized other expenses (Tolls, Parking, Permits) calculator with per-seat breakdown · decoupled route selection (no auto-host on click) and dedicated "Host & Save Draft" action. <br>• **Passenger Workspace**: 1-tap Live GPS Source & Destination picking with reverse geocoding · corridor-aware availability search · "Seat Over (Sold Out)" search badge for fully booked rides · dynamic split-equal cost sharing with previous vs. present fare reduction history (`~~₹1,250~~ → ₹834`) and savings badge · flexible cancellation (requested, accepted, confirmed) with automatic seat and fare re-splitting · destination reached completion and 1–5 star driver rating workflow. |
+| `v1.3.0` | 2026-12-05 | **Admin Controls, Analytics Charts, Seat Capacity Fix & Detour-Ranked Waitlist**: <br>• **Admin Console**: Added Petrol & Diesel **Fuel Price Controls** (`GET/POST /api/v1/admin/fuel-prices`, persisted in MongoDB `settings`) and **7-Day Platform Analytics Charts** (Trips, Bookings, Signups, Seat Occupancy %, User Role Distribution via `/admin/charts/expanded`). <br>• **ChatBot Isolation (Module 27)**: Fixed `ChatBot.tsx` syntax/import issues and hid the AI ChatBot widget on `/admin` and `/admin/login` routes. <br>• **Driver Console**: Replaced editable fuel price input with read-only **Admin Rate** synced from `/fuel/price`; fixed 5-seat vehicle availability bug so `seats_total` (4 passenger seats) is not subtracted twice; added **Nearest-Detour Passenger Ranking** (`Rank #1`–`#4`) on incoming requests. <br>• **Waitlist Booking & Karnataka Demo**: Added `allow_waitlist_requests` support in `bookings.py` (4+ members can request a 3-seat trip, atomic seat enforcement at `accept`) and `scripts/seed_karnataka_waitlist.py` (Bengaluru Hebbal → Electronic City, 3 seats, 4 detour-ranked requests). |

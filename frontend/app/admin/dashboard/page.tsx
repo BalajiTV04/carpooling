@@ -554,6 +554,150 @@ function OverviewSection({
         </section>
       </div>
 
+      {/* 3 Additional Analytics Charts: Revenue Trend, Completed & Seats Utilized, Fleet & Health Breakdown */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        {/* Chart 1: 7-Day Revenue Trend (INR) */}
+        <section className={`${panelClass} p-6`}>
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h3 className="font-semibold text-ink">7-Day Revenue Trend</h3>
+              <p className="text-xs text-muted">Daily passenger fare collections (₹).</p>
+            </div>
+            <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-400">
+              ₹{Math.round((chartData?.series?.revenue_inr ?? []).reduce((a: number, b: number) => a + b, 0)).toLocaleString()}
+            </span>
+          </div>
+          {labels.length === 0 ? (
+            <Empty label="No revenue data." />
+          ) : (
+            (() => {
+              const revSeries: number[] = chartData?.series?.revenue_inr ?? [];
+              const maxRev = Math.max(1, ...revSeries);
+              return (
+                <div className="grid grid-cols-7 gap-2 items-end h-32 pt-3 border-b border-line pb-2">
+                  {labels.map((day, idx) => {
+                    const val = revSeries[idx] ?? 0;
+                    const h = Math.max(6, Math.round((val / maxRev) * 100));
+                    return (
+                      <div key={day} className="flex flex-col items-center gap-1 h-full justify-end">
+                        <span className="text-[9px] text-muted">{val > 0 ? `₹${Math.round(val)}` : ""}</span>
+                        <div
+                          title={`${day}: ₹${val}`}
+                          style={{ height: `${h}%` }}
+                          className="w-full rounded-t bg-emerald-500/80 transition-all"
+                        />
+                        <span className="text-[10px] text-muted">{day.slice(5)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()
+          )}
+        </section>
+
+        {/* Chart 2: Completed Trips & Seats Utilized (7 Days) */}
+        <section className={`${panelClass} p-6`}>
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h3 className="font-semibold text-ink">Completed &amp; Seats Utilized</h3>
+              <p className="text-xs text-muted">Completed rides vs. booked seats.</p>
+            </div>
+            <div className="flex items-center gap-2 text-[10px] text-muted">
+              <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-brand-teal inline-block" /> Done</span>
+              <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-sm bg-indigo-400 inline-block" /> Seats</span>
+            </div>
+          </div>
+          {labels.length === 0 ? (
+            <Empty label="No utilization data." />
+          ) : (
+            (() => {
+              const compSeries: number[] = chartData?.series?.completed_trips ?? [];
+              const seatsSeries: number[] = chartData?.series?.seats_utilized ?? [];
+              const maxUtil = Math.max(1, ...compSeries, ...seatsSeries);
+              return (
+                <div className="grid grid-cols-7 gap-2 items-end h-32 pt-3 border-b border-line pb-2">
+                  {labels.map((day, idx) => {
+                    const cVal = compSeries[idx] ?? 0;
+                    const sVal = seatsSeries[idx] ?? 0;
+                    return (
+                      <div key={day} className="flex flex-col items-center gap-1 h-full justify-end">
+                        <div className="flex items-end gap-1 h-24 w-full justify-center">
+                          <div
+                            title={`Completed: ${cVal}`}
+                            style={{ height: `${Math.max(6, Math.round((cVal / maxUtil) * 100))}%` }}
+                            className="w-2.5 rounded-t bg-brand-teal"
+                          />
+                          <div
+                            title={`Seats utilized: ${sVal}`}
+                            style={{ height: `${Math.max(6, Math.round((sVal / maxUtil) * 100))}%` }}
+                            className="w-2.5 rounded-t bg-indigo-400"
+                          />
+                        </div>
+                        <span className="text-[10px] text-muted">{day.slice(5)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()
+          )}
+        </section>
+
+        {/* Chart 3: Fleet, Trip & Alert Health Breakdown */}
+        <section className={`${panelClass} p-6`}>
+          <div className="mb-4">
+            <h3 className="font-semibold text-ink">Fleet &amp; Operations Health</h3>
+            <p className="text-xs text-muted">Trips, vehicle verification, and alert status.</p>
+          </div>
+          {(() => {
+            const totalTrips = Math.max(1, stats?.trips.total ?? 1);
+            const liveTrips = stats?.trips.live ?? 0;
+            const livePct = Math.round((liveTrips / totalTrips) * 100);
+
+            const totalVeh = Math.max(1, stats?.vehicles.total ?? 1);
+            const pendingVeh = stats?.vehicles.pending ?? 0;
+            const verifiedVehPct = Math.max(0, Math.round(((totalVeh - pendingVeh) / totalVeh) * 100));
+
+            const totalAlerts = Math.max(1, stats?.alerts.total ?? 1);
+            const openAlerts = stats?.alerts.open ?? 0;
+            const resolvedAlertPct = Math.max(0, Math.round(((totalAlerts - openAlerts) / totalAlerts) * 100));
+
+            return (
+              <div className="space-y-4 text-xs">
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-muted">Live / Active Trips</span>
+                    <span className="font-semibold text-ink">{liveTrips} / {stats?.trips.total ?? 0} ({livePct}%)</span>
+                  </div>
+                  <div className="h-2.5 w-full rounded-full bg-card overflow-hidden">
+                    <div style={{ width: `${Math.max(4, livePct)}%` }} className="h-full bg-brand-teal rounded-full" />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-muted">Verified Vehicles</span>
+                    <span className="font-semibold text-ink">{Math.max(0, (stats?.vehicles.total ?? 0) - pendingVeh)} / {stats?.vehicles.total ?? 0} ({verifiedVehPct}%)</span>
+                  </div>
+                  <div className="h-2.5 w-full rounded-full bg-card overflow-hidden">
+                    <div style={{ width: `${Math.max(4, verifiedVehPct)}%` }} className="h-full bg-emerald-500 rounded-full" />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-muted">Alerts Resolved</span>
+                    <span className="font-semibold text-ink">{Math.max(0, (stats?.alerts.total ?? 0) - openAlerts)} / {stats?.alerts.total ?? 0} ({resolvedAlertPct}%)</span>
+                  </div>
+                  <div className="h-2.5 w-full rounded-full bg-card overflow-hidden">
+                    <div style={{ width: `${Math.max(4, resolvedAlertPct)}%` }} className="h-full bg-brand rounded-full" />
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </section>
+      </div>
+
       <div className="grid gap-6 xl:grid-cols-2">
         <section className={`${panelClass} p-6`}>
           <div className="mb-5 flex items-center justify-between">

@@ -11,6 +11,22 @@ export type Trip = {
   cost_per_seat?: number; total_cost?: number; monthly_cost?: number;
   other_expenses?: Array<{ name: string; amount: number }> | null;
   other_expenses_total?: number | null;
+  cost_summary?: {
+    total_cost: number;
+    driver_share: number;
+    previous_driver_share?: number | null;
+    driver_fare_changed?: boolean;
+    passengers_total: number;
+    seats_left: number;
+    segments?: Array<{
+      from_km: number;
+      to_km: number;
+      km: number;
+      cost: number;
+      occupants: number;
+      per_person: number;
+    }>;
+  } | null;
   is_sold_out?: boolean;
   approval_note?: string | null;
   driver?: { name?: string; rating_avg?: number | null; rating_count?: number };

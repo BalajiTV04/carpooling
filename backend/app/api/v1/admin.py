@@ -800,8 +800,8 @@ async def admin_charts_expanded(
 
     # Basic counts
     users_docs = await db.users.find({"created_at": {"$gte": start}}, {"created_at": 1}).to_list(None)
-    trips_docs = await db.trips.find({"created_at": {"$gte": start}}, {"created_at": 1, "seats_offered": 1, "seats_booked": 1, "status": 1, "total_cost": 1}).to_list(None)
-    bookings_docs = await db.bookings.find({"created_at": {"$gte": start}}, {"created_at": 1, "seats": 1, "cost_per_seat": 1, "status": 1}).to_list(None)
+    trips_docs = await db.trips.find({"created_at": {"$gte": start}}, {"created_at": 1, "completed_at": 1, "seats_offered": 1, "seats_booked": 1, "status": 1, "total_cost": 1}).to_list(None)
+    bookings_docs = await db.bookings.find({"created_at": {"$gte": start}}, {"created_at": 1, "seats": 1, "cost_share": 1, "status": 1}).to_list(None)
 
     labels = []
     series = {
@@ -823,13 +823,13 @@ async def admin_charts_expanded(
         completed = sum(
             1 for d in trips_docs
             if d.get("status") == "completed"
-            and _day_of(d.get("created_at")) == day
+            and _day_of(d.get("completed_at")) == day
         )
         series["completed_trips"].append(completed)
 
         # Revenue from bookings that day
         day_revenue = sum(
-            float(d.get("cost_per_seat") or 0) * int(d.get("seats") or 1)
+            float(d.get("cost_share") or 0)
             for d in bookings_docs
             if d.get("status") in ("accepted", "confirmed", "completed")
             and _day_of(d.get("created_at")) == day

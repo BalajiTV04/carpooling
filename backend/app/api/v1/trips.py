@@ -89,6 +89,7 @@ def _out(doc: Dict) -> Dict:
         "created_at": doc.get("created_at"),
         "other_expenses": doc.get("other_expenses"),
         "other_expenses_total": doc.get("other_expenses_total", 0.0),
+        "cost_summary": doc.get("cost_summary"),
         "is_sold_out": (doc["seats_offered"] - doc.get("seats_booked", 0)) <= 0,
     }
 

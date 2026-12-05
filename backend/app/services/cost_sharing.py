@@ -579,7 +579,10 @@ async def recompute_trip_fares(
         else:
             await db.bookings.update_one(
                 {"_id": b["_id"]},
-                {"$set": update_set},
+                {
+                    "$set": {**update_set, "fare_changed": False},
+                    "$unset": {"previous_amount": ""},
+                },
             )
 
     # Compute seats_left across the whole trip
@@ -588,14 +591,27 @@ async def recompute_trip_fares(
         route_km, p_seats, bookings, 0.0, route_km, route_coords
     )
 
-    # Version-checked cost summary
-    current_version = int((trip.get("cost_summary") or {}).get("version", 0) or 0)
+    # Version-checked cost summary + driver previous vs present share tracking
+    prev_summary = trip.get("cost_summary") or {}
+    prev_driver_share = prev_summary.get("driver_share")
+    if prev_driver_share is None:
+        prev_driver_share = trip.get("total_cost")
+    new_driver_share = result["driver_share"]
+    driver_fare_changed = (
+        prev_driver_share is not None
+        and abs(float(prev_driver_share) - float(new_driver_share)) > 0.001
+    )
+
+    current_version = int(prev_summary.get("version", 0) or 0)
     new_version = current_version + 1
     cost_summary = {
         "total_cost": result["total_cost"],
-        "driver_share": result["driver_share"],
+        "driver_share": new_driver_share,
+        "previous_driver_share": prev_driver_share if driver_fare_changed else None,
+        "driver_fare_changed": driver_fare_changed,
         "passengers_total": result["passengers_total"],
         "seats_left": trip_seats_left,
+        "segments": result["segments"],
         "version": new_version,
         "updated_at": now_iso,
     }

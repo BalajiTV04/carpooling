@@ -1037,6 +1037,22 @@ function PassengerConsoleInner() {
                             ? new Date(b.trip.depart_at).toLocaleString("en-IN")
                             : "Scheduled"}
                         </p>
+                        <div className="rounded-xl bg-card p-2.5 flex items-center justify-between text-xs">
+                          <span className="text-muted">Your Fare Share:</span>
+                          <div className="flex items-center gap-1.5">
+                            {b.previous_amount != null && b.cost_share != null && b.previous_amount !== b.cost_share && (
+                              <span className="line-through text-muted">₹{Math.round(b.previous_amount)}</span>
+                            )}
+                            <span className="font-bold text-brand-teal">
+                              ₹{Math.round(b.cost_share ?? b.estimated_contribution ?? 0)}
+                            </span>
+                            {b.previous_amount != null && b.cost_share != null && b.previous_amount > b.cost_share && (
+                              <span className="text-[11px] font-semibold text-emerald-400">
+                                (Saved ₹{Math.round(b.previous_amount - b.cost_share)}!)
+                              </span>
+                            )}
+                          </div>
+                        </div>
                         {(b.status === "accepted" || b.status === "confirmed") && (
                           <div className="pt-2">
                             <VehicleTrackingCard
