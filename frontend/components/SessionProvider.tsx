@@ -44,6 +44,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setToken(r.access_token);
       setUser(r.user);
     } catch (e: unknown) {
+      // Clear any stale session so a failed login doesn't leave an invalid
+      // token that would cause 401s on every subsequent authenticated request.
+      clearSession();
+      setToken(null);
+      setUser(null);
       setError(e instanceof Error ? e.message : "Login failed");
       throw e;
     }

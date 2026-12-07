@@ -18,7 +18,10 @@ interface LoginFormProps {
 }
 
 function parseAuthError(error: any): string {
-  if (error?.response?.status === 422) {
+  const status = error?.response?.status;
+  const detail = error?.response?.data?.detail;
+
+  if (status === 422) {
     const errors = error.response?.data?.detail;
     if (errors && Array.isArray(errors)) {
       const fieldError = errors.find((e: any) => e?.loc?.[1] === 'phone');
@@ -26,11 +29,30 @@ function parseAuthError(error: any): string {
       return errors[0]?.msg || errors[0]?.detail || 'Login failed — check your phone and password';
     }
   }
-  if (error?.response?.status === 401) {
+  if (status === 401) {
     return 'Wrong password — please try again';
   }
-  if (error?.response?.status === 404) {
+  if (status === 404) {
     return 'Account not found — please register first';
+  }
+  if (status === 403) {
+    if (typeof detail === 'string') {
+      const d = detail.toLowerCase();
+      if (d.includes('suspended')) {
+        return 'Your account has been suspended. Please contact support.';
+      }
+      if (d.includes('pending admin approval')) {
+        return 'Your driver application is pending admin approval — please wait for approval before logging in as a driver.';
+      }
+      if (d.includes('rejected')) {
+        return 'Your driver application was rejected. Please contact support.';
+      }
+      if (d.includes('registered as a')) {
+        return detail; // e.g. "This account is registered as a passenger."
+      }
+      return detail;
+    }
+    return 'Access forbidden — please check your account status and try again.';
   }
   return error?.message || 'An unexpected error occurred';
 }

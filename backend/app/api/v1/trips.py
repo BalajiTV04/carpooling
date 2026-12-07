@@ -334,8 +334,16 @@ async def list_available_trips(
     dst_lng = float(dst_lng) if isinstance(dst_lng, (int, float)) else None
     radius_km = float(radius_km) if isinstance(radius_km, (int, float)) else 10.0
 
-    # Passengers can book published trips AND active ongoing trips with open seats
-    q: Dict = {"status": {"$in": ["published", "ongoing"]}}
+    now = _utcnow()
+    # Passengers can book active ongoing trips and published trips whose
+    # departure is still in the future. Already-departed published trips must
+    # not be offered for booking (avoids spurious 422s on POST /bookings).
+    q: Dict = {
+        "$or": [
+            {"status": "ongoing"},
+            {"status": "published", "depart_at": {"$gt": now}},
+        ]
+    }
     if trip_type and trip_type.lower() != "all":
         q["trip_type"] = trip_type.lower()
 

@@ -474,7 +474,7 @@ JWT_SECRET=change-this-to-32-plus-random-chars
 JWT_ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=30
 REFRESH_TOKEN_EXPIRE_DAYS=7
-CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+CORS_ORIGINS=https://voltride-app2.vercel.app,http://localhost:3000,http://127.0.0.1:3000
 NEXT_PUBLIC_API_URL=http://localhost:8000
 
 # ======================
