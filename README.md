@@ -60,6 +60,39 @@ VoltRide matches riders to drivers heading the same way, optimizing for corridor
 - **Voltride Assistant AI ChatBot (Module 27)** — floating assistant on rider and driver pages (`/chat/info`, `/chat/message`, `/chat/route-details`, `/chat/fare-breakdown`), automatically hidden on `/admin` and `/admin/login` routes.
 - **Driver, passenger & admin workspaces** — purpose-built consoles for drivers (hosting live, monthly, or long trips, detour-ranked passenger requests, live GPS broadcasting), passengers (search, book, track, cancel, rate), and admins (7-day analytics charts, fuel price controls, fleet map, trip/driver/vehicle approvals, user management).
 
+### Dynamic fare updates: worked example
+
+Fares are calculated for the parts of the route that each person actually rides. For each route segment, the segment's fuel and other trip costs are divided evenly among the driver and the passengers occupying that segment. When a booking is accepted, cancelled, or otherwise changes the confirmed passenger set, the backend recalculates every affected fare and stores the new values on the trip and booking records.
+
+Consider a 100 km trip from **A to D** with two passenger seats. Use a 20 km/l vehicle, petrol at ₹100/litre, and no additional expenses:
+
+```text
+Trip cost = (100 km ÷ 20 km/l) × ₹100/l = ₹500
+```
+
+1. The first passenger boards at **B (20 km)** and travels to D. The driver covers A–B alone (₹100); the remaining ₹400 is shared by the driver and the passenger. The passenger pays **₹200** and the driver's total share is **₹300**.
+2. The second passenger boards at **C (40 km)** and travels to D. A–B costs ₹100 for the driver alone; B–C costs ₹100, shared by the driver and passenger 1; C–D costs ₹300, shared by the driver and both passengers. Passenger 1's fare becomes **₹150**, passenger 2 pays **₹100**, and the driver's share becomes **₹250**.
+
+The driver and passenger dashboards show the previous fare crossed out beside the current fare when a recalculation changes it. The passenger view also shows the savings amount. The driver sees the segment distances, costs, and per-person split. Fare history remains available on the booking record, while the previous-fare indicator reflects the latest recalculation and clears when that recalculation leaves the fare unchanged.
+
+The worked example can be inserted into a development database with `backend/scripts/seed_segment_split_demo.py`. From the `backend/` directory, run:
+
+```powershell
+python scripts/seed_segment_split_demo.py
+```
+
+The seed creates a driver, vehicle, A→D trip, and two passenger accounts. Demo password is `pass1234`; the driver phone is `+919900223300`, passenger 1 is `+919900223301`, and passenger 2 is `+919900223302`. **Use only with a development database.** The script removes existing trips whose source name is `Point A: Bengaluru (Majestic)` and their bookings/segments before inserting its example.
+
+### Admin analytics charts
+
+The admin dashboard's 7-day activity chart shows daily trip creation, bookings, and signups. Three additional charts provide:
+
+- **Revenue trend:** daily sum of `cost_share` for accepted, confirmed, and completed bookings, plus the 7-day total.
+- **Completed trips and seats utilized:** daily completed trip count alongside the booked-seat total.
+- **Fleet and operations health:** active/live trips as a share of trips, verified vehicles as a share of vehicles, and resolved alerts as a share of alerts.
+
+Chart data is loaded from `GET /api/v1/admin/charts/expanded?days=7` (admin authentication required). The `days` parameter accepts values from 1 through 90. The endpoint returns `labels` (`YYYY-MM-DD`) and parallel arrays under `series`: `signups`, `trips`, `bookings`, `completed_trips`, `revenue_inr`, `occupancy_pct`, and `seats_utilized`. The frontend's three new charts use `revenue_inr`, `completed_trips`, and `seats_utilized`, with fleet and alert totals loaded from the admin stats endpoint. Date buckets use UTC.
+
 ---
 
 ## Quick Start (5 minutes, no Docker)
@@ -1747,9 +1780,10 @@ python init_db.py   # safe to rerun; creates missing collections, collMods exist
 
 ### Seed data separation
 
-Seed scripts (`seed.py`, `seed_demo.py`, `seed_admin.py`, `scripts/seed_karnataka_waitlist.py`) insert **demo accounts and trip history only** — never run against production.
+Seed scripts (`seed.py`, `seed_demo.py`, `seed_admin.py`, `scripts/seed_karnataka_waitlist.py`, `scripts/seed_segment_split_demo.py`) insert **demo accounts and trip history only** — never run against production. Review each script's cleanup behavior before running it; the segment fare example removes trips with its specific A-point source name and their associated bookings and segments.
 
 - **`backend/scripts/seed_karnataka_waitlist.py`**: Seeds a Karnataka demo trip (`Hebbal Flyover, Bengaluru → Electronic City Phase 1, Bengaluru`) with **3 available seats** (`allow_waitlist_requests: true`) and **4 passenger booking requests** at varying corridor detours (`0.12 km`, `0.58 km`, `1.24 km`, `3.45 km`) to demonstrate nearest-detour ranking in the Driver Console (`+919900112200` / `pass1234`).
+- **`backend/scripts/seed_segment_split_demo.py`**: Seeds the 100 km Bengaluru-to-Mysuru A→D worked example documented above, with two passenger seats and pickups at B (20 km) and C (40 km). It recalculates fares after each passenger joins to demonstrate the previous/current fare display for passenger 1 and the driver.
 
 ---
 
@@ -1804,4 +1838,4 @@ The root README documents the Next.js monorepo. The static port is documented in
 | `v1.0.0` | 2026-01-15 | 25/25 modules complete · 121 tests passing · 92 API routes · 11 MongoDB collections · minimum-detour pickup optimisation · AI ride ranking · live WebSocket tracking · production hardening guard |
 | `v1.1.0` | 2026-11-19 | Detailed README pass — GitHub badges, Quick Start (no-Docker) section, complete Database schema table, frontend env vars, expanded API reference (Admin, Ratings, Notifications, Segments, Safety, Fuel, Cost, Recurring, Advance, Completion, Streaming, Health probes), Module docs index table, expanded Contributing PR checklist & branch naming, consolidated FAQ |
 | `v1.2.0` | 2026-11-22 | **Driver & Passenger Workspace Expansion · Route Selection & Fair Cost Sharing**: <br>• **Driver Workspace**: 3 hosting modes (Live Trips leaving now, 30-day Monthly Pass, Long Trips 1-week advance) · Module 26 multi-route selection with OSRM alternatives + bypass fallback · real-time fuel & itemized other expenses (Tolls, Parking, Permits) calculator with per-seat breakdown · decoupled route selection (no auto-host on click) and dedicated "Host & Save Draft" action. <br>• **Passenger Workspace**: 1-tap Live GPS Source & Destination picking with reverse geocoding · corridor-aware availability search · "Seat Over (Sold Out)" search badge for fully booked rides · dynamic split-equal cost sharing with previous vs. present fare reduction history (`~~₹1,250~~ → ₹834`) and savings badge · flexible cancellation (requested, accepted, confirmed) with automatic seat and fare re-splitting · destination reached completion and 1–5 star driver rating workflow. |
-| `v1.3.0` | 2026-12-05 | **Admin Controls, Analytics Charts, Seat Capacity Fix & Detour-Ranked Waitlist**: <br>• **Admin Console**: Added Petrol & Diesel **Fuel Price Controls** (`GET/POST /api/v1/admin/fuel-prices`, persisted in MongoDB `settings`) and **7-Day Platform Analytics Charts** (Trips, Bookings, Signups, Seat Occupancy %, User Role Distribution via `/admin/charts/expanded`). <br>• **ChatBot Isolation (Module 27)**: Fixed `ChatBot.tsx` syntax/import issues and hid the AI ChatBot widget on `/admin` and `/admin/login` routes. <br>• **Driver Console**: Replaced editable fuel price input with read-only **Admin Rate** synced from `/fuel/price`; fixed 5-seat vehicle availability bug so `seats_total` (4 passenger seats) is not subtracted twice; added **Nearest-Detour Passenger Ranking** (`Rank #1`–`#4`) on incoming requests. <br>• **Waitlist Booking & Karnataka Demo**: Added `allow_waitlist_requests` support in `bookings.py` (4+ members can request a 3-seat trip, atomic seat enforcement at `accept`) and `scripts/seed_karnataka_waitlist.py` (Bengaluru Hebbal → Electronic City, 3 seats, 4 detour-ranked requests). |
+| `v1.3.0` | 2026-12-05 | **Admin Controls, Analytics Charts, Seat Capacity Fix & Detour-Ranked Waitlist**: <br>• **Admin Console**: Added Petrol & Diesel **Fuel Price Controls** (`GET/POST /api/v1/admin/fuel-prices`, persisted in MongoDB `settings`) and the expanded analytics endpoint (`/admin/charts/expanded`) with daily signup, trip, booking, completion, revenue, occupancy, and seat-utilization series. The dashboard adds revenue, completed-trips/seats-utilized, and fleet/operations-health charts. <br>• **ChatBot Isolation (Module 27)**: Fixed `ChatBot.tsx` syntax/import issues and hid the AI ChatBot widget on `/admin` and `/admin/login` routes. <br>• **Driver Console**: Replaced editable fuel price input with read-only **Admin Rate** synced from `/fuel/price`; fixed 5-seat vehicle availability bug so `seats_total` (4 passenger seats) is not subtracted twice; added **Nearest-Detour Passenger Ranking** (`Rank #1`–`#4`) on incoming requests. <br>• **Waitlist Booking & Karnataka Demo**: Added `allow_waitlist_requests` support in `bookings.py` (4+ members can request a 3-seat trip, atomic seat enforcement at `accept`) and `scripts/seed_karnataka_waitlist.py` (Bengaluru Hebbal → Electronic City, 3 seats, 4 detour-ranked requests). <br>• **Segment Fare Updates**: Store each changed booking's previous fare and fare history, refresh the driver's prior/current share, expose trip cost segments, and display reductions in passenger and driver workspaces. Added the A→D segment-split demo seed script.

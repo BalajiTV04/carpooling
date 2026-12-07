@@ -25,10 +25,15 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const s = loadSession();
-    setToken(s.token);
-    setUser(s.user);
+    const sync = () => {
+      const s = loadSession();
+      setToken(s.token);
+      setUser(s.user);
+    };
+    sync();
     setReady(true);
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
   }, []);
 
   const login = useCallback(async (identifier: string, password: string, role?: string) => {

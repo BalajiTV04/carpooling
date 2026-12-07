@@ -1474,14 +1474,20 @@ function DriverConsoleInner() {
 
                             {t.status === "published" && (
                               <button
+                                type="button"
                                 onClick={async () => {
-                                  if (confirm("Cancel this trip?")) {
+                                  if (!confirm("Cancel this trip?")) return;
+                                  setError(null);
+                                  try {
                                     await tripApi.cancel(t.id);
                                     setTrips((prev) =>
                                       prev.map((item) =>
                                         item.id === t.id ? { ...item, status: "cancelled" } : item
                                       )
                                     );
+                                    setNotice("Trip cancelled.");
+                                  } catch (cause) {
+                                    setError(cause instanceof Error ? cause.message : "Failed to cancel trip.");
                                   }
                                 }}
                                 className="text-danger hover:underline font-medium"
@@ -1492,8 +1498,11 @@ function DriverConsoleInner() {
                             {t.status === "draft" && (
                               <>
                                 <button
+                                  type="button"
                                   onClick={async () => {
-                                    if (confirm("Submit this trip for admin approval?")) {
+                                    if (!confirm("Submit this trip for admin approval?")) return;
+                                    setError(null);
+                                    try {
                                       const submitted = await tripApi.submitForApproval(t.id);
                                       setTrips((prev) =>
                                         prev.map((item) =>
@@ -1503,6 +1512,8 @@ function DriverConsoleInner() {
                                         )
                                       );
                                       setNotice("Trip submitted for admin approval.");
+                                    } catch (cause) {
+                                      setError(cause instanceof Error ? cause.message : "Failed to submit trip for approval.");
                                     }
                                   }}
                                   className="text-brand-teal hover:underline font-medium mr-2"
@@ -1510,13 +1521,18 @@ function DriverConsoleInner() {
                                   Submit for Approval
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={async () => {
-                                    if (confirm("Delete this draft trip?")) {
+                                    if (!confirm("Delete this draft trip?")) return;
+                                    setError(null);
+                                    try {
                                       await tripApi.remove(t.id);
                                       setTrips((prev) =>
                                         prev.filter((item) => item.id !== t.id)
                                       );
                                       setNotice("Draft trip deleted.");
+                                    } catch (cause) {
+                                      setError(cause instanceof Error ? cause.message : "Failed to delete draft trip.");
                                     }
                                   }}
                                   className="text-rose-400 hover:underline font-medium"
