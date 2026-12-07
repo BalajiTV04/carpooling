@@ -140,6 +140,12 @@ function DriverConsoleInner() {
   const [requestBusyId, setRequestBusyId] = React.useState<string | null>(null);
   const [broadcastingTripId, setBroadcastingTripId] = React.useState<string | null>(null);
   const [completingTripId, setCompletingTripId] = React.useState<string | null>(null);
+  // Seats consumed by accepted requests within this session, per trip.
+  // Waitlist trips don't reserve seats at request time, so server-side
+  // seats_left overstates availability until we accept locally.
+  const [consumedSeats, setConsumedSeats] = React.useState<Map<string, number>>(
+    new Map()
+  );
   const [driverRating, setDriverRating] = React.useState<number | null>(null);
   const [ratingCount, setRatingCount] = React.useState<number>(0);
   const [gpsLoading, setGpsLoading] = React.useState<"src" | "dst" | null>(null);
@@ -259,11 +265,22 @@ function DriverConsoleInner() {
     setRequestBusyId(bookingId);
     setError(null);
     try {
+      const req = incomingRequests.find((r) => r.id === bookingId);
       await bookingApi.accept(bookingId);
-      setNotice("✓ Passenger booking approved! The passenger can now view the vehicle live map.");
+      setNotice("? Passenger booking approved! The passenger can now view the vehicle live map.");
       setIncomingRequests((prev) =>
         prev.map((r) => (r.id === bookingId ? { ...r, status: "accepted" } : r))
       );
+      // Track consumed seats for waitlist trips so the accept button
+      // correctly reflects remaining capacity within this session.
+      if (req) {
+        setConsumedSeats((prev) => {
+          const next = new Map(prev);
+          const cur = next.get(req.trip_id) ?? 0;
+          next.set(req.trip_id, cur + req.seats);
+          return next;
+        });
+      }
       void loadDriverData();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Failed to approve booking");
@@ -1610,7 +1627,9 @@ function DriverConsoleInner() {
                           return sb - sa;
                         });
                         const sample = sorted[0];
-                        const seatsLeft = sample?.trip?.seats_left ?? 0;
+                        const serverSeatsLeft = sample?.trip?.seats_left ?? 0;
+                        const consumed = consumedSeats.get(tid) ?? 0;
+                        const seatsLeft = Math.max(0, serverSeatsLeft - consumed);
                         const seatsOffered = sample?.trip?.seats_offered ?? 0;
                         let pendingRank = 0;
 
@@ -1635,7 +1654,7 @@ function DriverConsoleInner() {
                                 const isPending = req.status === "requested";
                                 if (isPending) pendingRank += 1;
                                 const rank = isPending ? pendingRank : null;
-                                const fitsInSeats = rank !== null && rank <= Math.max(1, seatsLeft);
+                                const fitsInSeats = rank !== null && (consumed + req.seats) <= serverSeatsLeft;
 
                                 return (
                                   <div
@@ -1742,7 +1761,10 @@ function DriverConsoleInner() {
                                           <Button
                                             variant="primary"
                                             size="sm"
-                                            disabled={requestBusyId === req.id || seatsLeft < req.seats}
+                                            disabled={
+                                              requestBusyId === req.id ||
+                                              (consumedSeats.get(tid) ?? 0) + req.seats > serverSeatsLeft
+                                            }
                                             onClick={() => handleApproveRequest(req.id)}
                                             className="flex-1 flex items-center justify-center gap-1"
                                           >
@@ -1939,3 +1961,7 @@ function DriverSidebar({
     </>
   );
 }
+
+
+
+
